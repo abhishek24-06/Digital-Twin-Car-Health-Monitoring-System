@@ -11,7 +11,14 @@ import { HealthStatusBadge } from "@/components/health/health-visuals";
 import { FindingsList } from "@/components/health/findings-list";
 import { ContextualPipeline } from "@/components/workflow/contextual-pipeline";
 import { useLiveHealth } from "@/hooks/use-vehicle-data";
-import { metricLabel, healthStatus } from "@/lib/metrics";
+import { healthStatus } from "@/lib/metrics";
+import {
+  formatMeasurement,
+  formatRatioPercent,
+  measurementFor,
+  numericText,
+  type Measurement,
+} from "@/lib/measurements";
 import { cn } from "@/lib/utils";
 import type { HealthContextResponse, LiveHealthStatusResponse } from "@/types/api";
 
@@ -155,25 +162,28 @@ function AssessmentSections({ context }: { context: HealthContextResponse }) {
               No statistics available — the run had no samples in the window.
             </p>
           ) : (
-            Object.entries(context.statistics).map(([metric, stats]) => (
-              <div
-                key={metric}
-                className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-xs sm:grid-cols-4 lg:grid-cols-7"
-              >
-                <div className="col-span-2 sm:col-span-1">
-                  <p className="font-medium text-ink">{metricLabel(metric)}</p>
-                  <p className="text-[0.65rem] text-ink-subtle">
-                    {stats.unit} · n={stats.count}
-                  </p>
+            Object.entries(context.statistics).map(([metric, stats]) => {
+              const m = measurementFor({ metric });
+              return (
+                <div
+                  key={metric}
+                  className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-xs sm:grid-cols-4 lg:grid-cols-7"
+                >
+                  <div className="col-span-2 sm:col-span-1">
+                    <p className="font-medium text-ink">{m.label}</p>
+                    <p className="text-[0.65rem] text-ink-subtle">
+                      {m.unit ? `${m.unit} · ` : ""}n={stats.count}
+                    </p>
+                  </div>
+                  <Stat label="min" value={stats.minimum} measurement={m} />
+                  <Stat label="max" value={stats.maximum} measurement={m} />
+                  <Stat label="mean" value={stats.mean} measurement={m} />
+                  <Stat label="median" value={stats.median} measurement={m} />
+                  <Stat label="std dev" value={stats.std_dev} measurement={m} />
+                  <Stat label="last" value={stats.last} measurement={m} />
                 </div>
-                <Stat label="min" value={stats.minimum} decimals={1} />
-                <Stat label="max" value={stats.maximum} decimals={1} />
-                <Stat label="mean" value={stats.mean} decimals={1} />
-                <Stat label="median" value={stats.median} decimals={1} />
-                <Stat label="std dev" value={stats.std_dev} decimals={2} />
-                <Stat label="last" value={stats.last} decimals={1} />
-              </div>
-            ))
+              );
+            })
           )}
         </CardContent>
       </Card>
@@ -195,32 +205,35 @@ function AssessmentSections({ context }: { context: HealthContextResponse }) {
               </p>
             ) : (
               <ul className="space-y-1.5">
-                {context.baselines.map((baseline) => (
-                  <li
-                    key={baseline.metric}
-                    className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface-2 px-3 py-2 text-xs"
-                  >
-                    <span className="text-ink-muted">{metricLabel(baseline.metric)}</span>
-                    <span className="tabular text-[0.65rem] text-ink-subtle">
-                      current {fmt(baseline.current_value)} vs baseline{" "}
-                      {fmt(baseline.center)} {baseline.unit}
-                    </span>
-                    <span
-                      className={cn(
-                        "ml-auto rounded border px-1.5 py-0.5 text-[0.62rem] uppercase tracking-wider",
-                        baseline.status === "within"
-                          ? "border-line text-ink-subtle"
-                          : baseline.status === "elevated"
-                            ? "border-[color:color-mix(in_oklab,var(--color-attention)_42%,transparent)] text-[color:var(--color-attention)]"
-                            : baseline.status === "depressed"
-                              ? "border-[color:color-mix(in_oklab,var(--color-info)_42%,transparent)] text-[color:var(--color-info)]"
-                              : "border-line text-ink-subtle",
-                      )}
+                {context.baselines.map((baseline) => {
+                  const m = measurementFor({ metric: baseline.metric, unit: baseline.unit });
+                  return (
+                    <li
+                      key={baseline.metric}
+                      className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface-2 px-3 py-2 text-xs"
                     >
-                      {baseline.status.replace(/_/g, " ")}
-                    </span>
-                  </li>
-                ))}
+                      <span className="text-ink-muted">{m.label}</span>
+                      <span className="tabular text-[0.65rem] text-ink-subtle">
+                        current {formatMeasurement(baseline.current_value, m)} vs baseline{" "}
+                        {formatMeasurement(baseline.center, m)}
+                      </span>
+                      <span
+                        className={cn(
+                          "ml-auto rounded border px-1.5 py-0.5 text-[0.62rem] uppercase tracking-wider",
+                          baseline.status === "within"
+                            ? "border-line text-ink-subtle"
+                            : baseline.status === "elevated"
+                              ? "border-[color:color-mix(in_oklab,var(--color-attention)_42%,transparent)] text-[color:var(--color-attention)]"
+                              : baseline.status === "depressed"
+                                ? "border-[color:color-mix(in_oklab,var(--color-info)_42%,transparent)] text-[color:var(--color-info)]"
+                                : "border-line text-ink-subtle",
+                        )}
+                      >
+                        {baseline.status.replace(/_/g, " ")}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </CardContent>
@@ -247,7 +260,7 @@ function AssessmentSections({ context }: { context: HealthContextResponse }) {
                 value={
                   context.data_quality.coverage_ratio === null
                     ? "unknown"
-                    : `${(context.data_quality.coverage_ratio * 100).toFixed(0)}%`
+                    : formatRatioPercent(context.data_quality.coverage_ratio)
                 }
               />
               <QualityFact
@@ -337,7 +350,7 @@ function AssessmentSections({ context }: { context: HealthContextResponse }) {
                   <dd className="tabular">
                     {context.data_quality.coverage_ratio === null
                       ? "—"
-                      : `${(context.data_quality.coverage_ratio * 100).toFixed(0)}%`}
+                      : formatRatioPercent(context.data_quality.coverage_ratio)}
                   </dd>
                 </div>
               </dl>
@@ -418,18 +431,16 @@ function NoCurrentAssessment({ status }: { status: LiveHealthStatusResponse | nu
 function Stat({
   label,
   value,
-  decimals,
+  measurement,
 }: {
   label: string;
   value: number | null;
-  decimals: number;
+  measurement: Measurement;
 }) {
   return (
     <div>
       <p className="text-[0.62rem] uppercase tracking-wider text-ink-subtle">{label}</p>
-      <p className="tabular text-xs text-ink">
-        {value === null ? "—" : value.toFixed(decimals)}
-      </p>
+      <p className="tabular text-xs text-ink">{numericText(value, measurement)}</p>
     </div>
   );
 }

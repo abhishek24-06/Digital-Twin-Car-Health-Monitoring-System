@@ -3,8 +3,14 @@
 import * as React from "react";
 import { ChevronRight, Gauge, Wrench } from "lucide-react";
 import { SeverityBadge } from "@/components/health/health-visuals";
-import { metricLabel, metricMeta } from "@/lib/metrics";
 import { SEVERITY_RANK } from "@/lib/metrics";
+import {
+  formatMeasurement,
+  measurementFor,
+  observedCaption,
+  thresholdCaption,
+  type Measurement,
+} from "@/lib/measurements";
 import { cn } from "@/lib/utils";
 import type { Finding } from "@/types/api";
 
@@ -13,7 +19,9 @@ import type { Finding } from "@/types/api";
  *
  * These come from `HealthContextResponse.findings`, i.e. the rule engine — never
  * from the LLM. Each finding shows the observed value against the threshold that
- * triggered it so a driver can judge it themselves.
+ * triggered it so a driver can judge it themselves. Units and semantics come
+ * from the shared measurement registry, so a temperature *change* is never shown
+ * as an absolute temperature and a coverage ratio is shown as a percentage.
  */
 export function FindingsList({
   findings,
@@ -55,8 +63,20 @@ export function FindingsList({
 }
 
 function FindingRow({ finding, dense }: { finding: Finding; dense: boolean }) {
-  const meta = finding.metric ? metricMeta(finding.metric) : undefined;
-  const decimals = meta?.decimals ?? 1;
+  // The observed/threshold values carry the rule's semantics (an absolute
+  // reading vs. a change vs. a ratio).
+  const measurement = measurementFor({
+    ruleId: finding.rule_id,
+    metric: finding.metric,
+    unit: finding.unit,
+    quantity: finding.quantity ?? null,
+  });
+  // The rule evidence block holds absolute statistics of the underlying metric,
+  // so it is rendered with the metric's own unit — never the change semantics.
+  const metricMeasurement = measurementFor({
+    metric: finding.metric,
+    unit: finding.unit,
+  });
 
   return (
     <details className="group rounded-lg border border-line bg-surface-2 transition-colors open:border-line-strong">
@@ -71,7 +91,7 @@ function FindingRow({ finding, dense }: { finding: Finding; dense: boolean }) {
             <span className="text-xs text-ink-muted">{finding.category}</span>
             {finding.metric ? (
               <span className="rounded border border-line px-1 text-[0.62rem] text-ink-subtle">
-                {metricLabel(finding.metric)}
+                {measurement.label}
               </span>
             ) : null}
           </span>
@@ -82,19 +102,17 @@ function FindingRow({ finding, dense }: { finding: Finding; dense: boolean }) {
             <span className="tabular mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.68rem] text-ink-subtle">
               {finding.observed_value !== null ? (
                 <span>
-                  observed{" "}
+                  {observedCaption(measurement)}{" "}
                   <span className="font-medium text-ink-muted">
-                    {finding.observed_value.toFixed(decimals)}
-                    {finding.unit ?? meta?.unit ? ` ${finding.unit ?? meta?.unit}` : ""}
+                    {formatMeasurement(finding.observed_value, measurement)}
                   </span>
                 </span>
               ) : null}
               {finding.threshold !== null ? (
                 <span>
-                  threshold{" "}
+                  {thresholdCaption(finding.rule_id)}{" "}
                   <span className="font-medium text-ink-muted">
-                    {finding.threshold.toFixed(decimals)}
-                    {finding.unit ?? meta?.unit ? ` ${finding.unit ?? meta?.unit}` : ""}
+                    {formatMeasurement(finding.threshold, measurement)}
                   </span>
                 </span>
               ) : null}
@@ -117,7 +135,8 @@ function FindingRow({ finding, dense }: { finding: Finding; dense: boolean }) {
         </p>
         {finding.window_start && finding.window_end ? (
           <p className="mb-1.5">
-            window {formatTime(finding.window_start)} → {formatTime(finding.window_end)}
+            analysis window {formatTime(finding.window_start)} →{" "}
+            {formatTime(finding.window_end)}
           </p>
         ) : null}
         {Object.keys(finding.evidence ?? {}).length > 0 ? (
@@ -129,8 +148,10 @@ function FindingRow({ finding, dense }: { finding: Finding; dense: boolean }) {
             <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono text-[0.65rem]">
               {Object.entries(finding.evidence ?? {}).map(([key, value]) => (
                 <React.Fragment key={key}>
-                  <dt className="text-ink-subtle">{key}</dt>
-                  <dd className="break-all text-ink-muted">{renderValue(value)}</dd>
+                  <dt className="text-ink-subtle">{EVIDENCE_LABEL[key] ?? key}</dt>
+                  <dd className="break-all text-ink-muted">
+                    {renderEvidenceValue(key, value, metricMeasurement)}
+                  </dd>
                 </React.Fragment>
               ))}
             </dl>
@@ -141,10 +162,26 @@ function FindingRow({ finding, dense }: { finding: Finding; dense: boolean }) {
   );
 }
 
-function renderValue(value: unknown): string {
+/** Human labels for the keys the rule engine puts in `Finding.evidence`. */
+const EVIDENCE_LABEL: Record<string, string> = {
+  sample_count: "Samples",
+  mean: "Mean",
+  median: "Median",
+  minimum: "Minimum",
+  maximum: "Maximum",
+};
+
+function renderEvidenceValue(
+  key: string,
+  value: unknown,
+  measurement: Measurement,
+): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "number") {
-    return Number.isInteger(value) ? String(value) : value.toFixed(3);
+    // Absolute per-sample statistics carry the metric's physical unit;
+    // sample counts are dimensionless integers.
+    if (key === "sample_count") return String(value);
+    return formatMeasurement(value, measurement);
   }
   if (typeof value === "string" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);

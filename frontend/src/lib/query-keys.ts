@@ -8,10 +8,30 @@ export const queryKeys = {
 
   simulations: ["simulations"] as const,
 
-  telemetry: (vehicleId: string, rangeKey: string, page: number) =>
-    ["telemetry", vehicleId, rangeKey, page] as const,
+  /**
+   * Paginated table rows. Optional window bounds pin the page to one shared
+   * window (they belong to the key, so advancing that window refetches).
+   */
+  telemetry: (
+    vehicleId: string,
+    rangeKey: string,
+    page: number,
+    startIso = "",
+    endIso = "",
+  ) => ["telemetry", vehicleId, rangeKey, page, startIso, endIso] as const,
   telemetryWindow: (vehicleId: string, rangeKey: string) =>
     ["telemetry-window", vehicleId, rangeKey] as const,
+  /**
+   * Chart series keyed by the *exact* window bounds, so advancing the shared
+   * window (refresh/interval) always refetches and the chart can never show
+   * data from a window other than the one the label describes.
+   */
+  telemetrySeries: (
+    vehicleId: string,
+    rangeKey: string,
+    startIso: string,
+    endIso: string,
+  ) => ["telemetry-series", vehicleId, rangeKey, startIso, endIso] as const,
 
   health: (vehicleId: string) => ["health", vehicleId] as const,
   healthHistory: (vehicleId: string, page: number) =>
@@ -34,6 +54,9 @@ export const queryKeys = {
     ["alerts", vehicleId, status, severity, page] as const,
   alert: (vehicleId: string, alertId: string) =>
     ["alerts", vehicleId, "detail", alertId] as const,
+  /** Authorized owner + vehicle identity for an incident report. */
+  incidentContext: (vehicleId: string) =>
+    ["incident-context", vehicleId] as const,
 
   ragSearch: (vehicleId: string | null, query: string) =>
     ["rag-search", vehicleId, query] as const,
@@ -48,4 +71,9 @@ export const queryKeys = {
   apiLiveness: ["system", "api-liveness"] as const,
   databaseHealth: ["system", "database-health"] as const,
   workflowSystemStatus: ["system", "workflow-status"] as const,
+  /**
+   * Derived per-vehicle pipeline state (`/workflow/state`). The key shape is
+   * shared with the simulation-control view so both read one cache entry.
+   */
+  workflowState: (vehicleId: string) => ["workflow-state", vehicleId] as const,
 };

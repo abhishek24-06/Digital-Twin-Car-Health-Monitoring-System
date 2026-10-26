@@ -14,7 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.intelligence.models import Severity
+from app.intelligence.models import Severity, ValueQuantity
 from app.rag.schemas import Citation
 
 Likelihood = Literal["high", "medium", "low"]
@@ -34,8 +34,16 @@ class EvidenceItem(BaseModel):
     observed_value: float | None = None
     threshold: float | None = None
     unit: str | None = None
+    #: Semantics of the observed/threshold values (see
+    #: ``app.intelligence.models.ValueQuantity``). Set by grounding from the rule
+    #: finding rather than trusted from model prose.
+    quantity: ValueQuantity | None = None
     message: str = ""
     severity: Severity | None = None
+    #: Analysis window the evidence came from (rule findings only), so a change
+    #: can be shown with the interval it was measured over.
+    window_start: datetime | None = None
+    window_end: datetime | None = None
 
 
 class Hypothesis(BaseModel):

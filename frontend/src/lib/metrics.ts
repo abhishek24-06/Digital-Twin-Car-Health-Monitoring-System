@@ -140,6 +140,134 @@ export const HEADLINE_METRICS: readonly MetricMeta[] = METRICS.filter(
 export const TELEMETRY_METRICS: readonly MetricMeta[] = METRICS;
 
 /* ------------------------------------------------------------------ */
+/* Chart metric groups                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Chart modes for the telemetry explorer.
+ *
+ * Showing all eleven metrics at once stacks a Y-axis per distinct unit and
+ * drowns the comparison in series; each group keeps only metrics that are
+ * naturally compared (same domain family, same story), while `"all"` stays
+ * available for the everything-at-once view. Metrics are referenced by their
+ * `METRICS` keys, so colours (`SERIES_COLORS`) and unit/axis metadata stay
+ * identical across groups.
+ */
+export interface MetricGroup {
+  key: string;
+  label: string;
+  /** Metric keys from `METRICS`, in display order. */
+  metrics: readonly string[];
+}
+
+export const METRIC_GROUPS: readonly MetricGroup[] = [
+  {
+    key: "engine",
+    label: "Engine",
+    metrics: ["rpm", "engine_load", "throttle_position", "speed"],
+  },
+  {
+    key: "temperatures",
+    label: "Temperatures",
+    metrics: ["coolant_temperature", "oil_temperature", "intake_air_temperature"],
+  },
+  {
+    key: "electrical",
+    label: "Electrical & fuel",
+    metrics: ["battery_voltage", "fuel_level"],
+  },
+  {
+    key: "usage",
+    label: "Usage",
+    metrics: ["engine_runtime", "odometer"],
+  },
+  {
+    key: "all",
+    label: "All metrics",
+    metrics: METRICS.map((metric) => metric.key),
+  },
+] as const;
+
+/** Focused default: the live driving metrics, one axis family at a time. */
+export const DEFAULT_METRIC_GROUP_KEY = "engine";
+
+/**
+ * Small multiples for the combined "All metrics" mode.
+ *
+ * Eleven series on one plot stacked a Y-axis per unit and became unreadable.
+ * The combined mode instead splits the same metrics across four compact,
+ * vertically stacked charts — each one the natural family it is compared in,
+ * with the same colour per metric everywhere. Every panel is *derived* from
+ * `METRIC_GROUPS` (no metric keys are hard-coded twice), so the panels can
+ * never drift from the registry or the focused groups.
+ *
+ * Each panel corresponds exactly to one focused group, which is what makes the
+ * combined view read as "the four groups, stacked":
+ *   temperatures · engine · electrical · usage.
+ */
+export interface MetricPanel {
+  /** Stable identifier, also used as the chart's sync group. */
+  key: string;
+  /** Panel title shown above the chart. */
+  label: string;
+  /** One-line description of what the panel tells you. */
+  description: string;
+  /** Metric keys from `METRICS`, in the focused group's order. */
+  metrics: readonly string[];
+}
+
+/**
+ * Panel order for the combined view: temperatures first (slowest-moving,
+ * easiest to read), then the fast engine signals, then electrical/fuel, then
+ * cumulative usage counters. Order is presentation only — colours are keyed by
+ * metric, so it never affects a series' appearance.
+ */
+const ALL_METRICS_PANEL_GROUP_KEYS = [
+  "temperatures",
+  "engine",
+  "electrical",
+  "usage",
+] as const;
+
+const PANEL_DESCRIPTIONS: Record<string, string> = {
+  temperatures: "Thermal behaviour across the coolant, oil and intake loops.",
+  engine: "How hard the engine is working: revs, load, throttle and road speed.",
+  electrical: "Battery charge state and remaining fuel.",
+  usage: "Cumulative engine runtime and distance travelled.",
+};
+
+export const METRIC_PANELS: readonly MetricPanel[] = ALL_METRICS_PANEL_GROUP_KEYS.map(
+  (groupKey) => {
+    const group = METRIC_GROUPS.find((candidate) => candidate.key === groupKey)!;
+    const description = PANEL_DESCRIPTIONS[groupKey];
+    return { key: group.key, label: group.label, description, metrics: group.metrics };
+  },
+);
+
+const METRIC_PANEL_INDEX: ReadonlyMap<string, MetricPanel> = new Map(
+  METRIC_PANELS.map((panel) => [panel.key, panel]),
+);
+
+export function metricPanel(key: string | null | undefined): MetricPanel | undefined {
+  return key ? METRIC_PANEL_INDEX.get(key) : undefined;
+}
+
+const METRIC_GROUP_INDEX: ReadonlyMap<string, MetricGroup> = new Map(
+  METRIC_GROUPS.map((group) => [group.key, group]),
+);
+
+export function metricGroup(key: string | null | undefined): MetricGroup {
+  return (
+    METRIC_GROUP_INDEX.get(key ?? "") ??
+    METRIC_GROUP_INDEX.get(DEFAULT_METRIC_GROUP_KEY)!
+  );
+}
+
+export function metricsInGroup(key: string | null | undefined): readonly string[] {
+  return metricGroup(key).metrics;
+}
+
+/* ------------------------------------------------------------------ */
 /* Health status semantics                                             */
 /* ------------------------------------------------------------------ */
 

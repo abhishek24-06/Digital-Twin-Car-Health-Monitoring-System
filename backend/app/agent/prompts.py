@@ -17,6 +17,7 @@ SYSTEM_PROMPT = (
     "- Respond with exactly one JSON object matching the schema below. No prose, no markdown code fences.\n"
     "- Base every claim on the provided context only. Never invent metrics, thresholds, timestamps, or rule ids.\n"
     "- possible_causes are HYPOTHESES; word each as a possible cause, never a definitive conclusion.\n"
+    "- matching_evidence entries must be a rule_id from the context, or a short plain-language sentence that names the metric and includes its unit. Never emit raw JSON field names or bare key: value dumps (for example 'observed_value: 10.99, threshold: 12.0').\n"
     "- recommended_actions must be actionable and use the documented priority and category values.\n"
     "- severity_analysis.assessed_severity must not exceed severity_analysis.rule_severity.\n"
     "- confidence_analysis.assessed_confidence must stay within 0.2 of deterministic_confidence unless the rationale explains the divergence.\n"

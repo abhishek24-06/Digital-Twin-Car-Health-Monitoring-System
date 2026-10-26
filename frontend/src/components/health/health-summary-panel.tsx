@@ -8,6 +8,7 @@ import { SelectMenu } from "@/components/ui/select-menu";
 import { ErrorState } from "@/components/states/feedback";
 import { HealthScoreRing, HealthStatusBadge } from "@/components/health/health-visuals";
 import { ANALYSIS_WINDOWS } from "@/lib/metrics";
+import { formatRatioPercent } from "@/lib/measurements";
 import { cn } from "@/lib/utils";
 import type { HealthContextResponse } from "@/types/api";
 
@@ -73,8 +74,7 @@ export function HealthSummaryPanel({
   }
 
   const quality = context.data_quality;
-  const coverage =
-    quality.coverage_ratio === null ? null : quality.coverage_ratio * 100;
+  const coverage = quality.coverage_ratio;
 
   return (
     <Card className={className}>
@@ -122,7 +122,7 @@ export function HealthSummaryPanel({
               <Fact
                 icon={Activity}
                 label="Coverage"
-                value={coverage === null ? "unknown" : `${coverage.toFixed(0)}%`}
+                value={coverage === null ? "unknown" : formatRatioPercent(coverage)}
               />
             </dl>
 

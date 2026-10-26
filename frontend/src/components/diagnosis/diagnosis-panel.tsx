@@ -17,8 +17,14 @@ import { Textarea } from "@/components/ui/input";
 import { EmptyState, ErrorState, InlineAlert } from "@/components/states/feedback";
 import { SeverityBadge } from "@/components/health/health-visuals";
 import { cn } from "@/lib/utils";
-import { metricLabel, metricMeta } from "@/lib/metrics";
-import type { DiagnosisResponse } from "@/types/api";
+import { formatDateTime } from "@/lib/format";
+import {
+  formatMeasurement,
+  matchingEvidenceLabel,
+  measurementFor,
+  thresholdDescription,
+} from "@/lib/measurements";
+import type { DiagnosisResponse, EvidenceItem } from "@/types/api";
 
 const TRIGGER_LABEL: Record<string, string> = {
   user_query: "Your question",
@@ -213,7 +219,7 @@ export function DiagnosisCard({
                           className="flex gap-1.5 text-xs leading-relaxed text-ink-muted"
                         >
                           <span className="mt-1.5 size-1 shrink-0 rounded-full bg-ink-subtle" aria-hidden />
-                          {item}
+                          {matchingEvidenceLabel(item)}
                         </li>
                       ))}
                     </ul>
@@ -263,31 +269,13 @@ export function DiagnosisCard({
             <h3 id="diagnosis-evidence" className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-subtle">
               Evidence
             </h3>
-            <ul className="space-y-1.5">
-              {content.evidence.map((item, index) => {
-                const meta = item.metric ? metricMeta(item.metric) : undefined;
-                const decimals = meta?.decimals ?? 1;
-                return (
-                  <li
-                    key={`${item.rule_id ?? "evidence"}-${index}`}
-                    className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-surface-2 px-3 py-2 text-xs"
-                  >
-                    {item.severity ? <SeverityBadge severity={item.severity} /> : null}
-                    <span className="text-ink-muted">{item.message}</span>
-                    <span className="tabular ml-auto text-[0.65rem] text-ink-subtle">
-                      {item.metric ? `${metricLabel(item.metric)} ` : ""}
-                      {item.observed_value !== null
-                        ? `${item.observed_value.toFixed(decimals)}${
-                            item.unit ?? meta?.unit ? ` ${item.unit ?? meta?.unit}` : ""
-                          }`
-                        : "—"}
-                      {item.threshold !== null
-                        ? ` / thr ${item.threshold.toFixed(decimals)}`
-                        : ""}
-                    </span>
-                  </li>
-                );
-              })}
+            <ul className="space-y-2">
+              {content.evidence.map((item, index) => (
+                <EvidenceRow
+                  key={`${item.rule_id ?? "evidence"}-${index}`}
+                  item={item}
+                />
+              ))}
             </ul>
           </section>
         ) : null}
@@ -385,6 +373,69 @@ function LikelihoodBadge({ likelihood }: { likelihood: string }) {
       {likelihood}
     </span>
   );
+}
+
+/**
+ * One grounded evidence item.
+ *
+ * The numbers come from the deterministic rule engine, so they are rendered
+ * through the shared measurement registry: the metric name is human readable,
+ * absolute readings and *changes* keep their distinct meaning (a "°C increase"
+ * is never shown as a "°C" reading), ratios are shown as percentages, and an
+ * unrecognised metric is left without a fabricated unit. The observed and
+ * threshold values are always shown as a matched pair for the same quantity.
+ */
+function EvidenceRow({ item }: { item: EvidenceItem }) {
+  const measurement = measurementFor({
+    ruleId: item.rule_id,
+    metric: item.metric,
+    unit: item.unit,
+    quantity: item.quantity ?? null,
+  });
+  const hasValues = item.observed_value !== null || item.threshold !== null;
+
+  return (
+    <li className="rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {item.severity ? <SeverityBadge severity={item.severity} /> : null}
+        <span className="text-ink-muted">{item.message}</span>
+      </div>
+
+      {hasValues ? (
+        <dl className="tabular mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[0.68rem] text-ink-subtle">
+          {item.observed_value !== null ? (
+            <div className="flex items-baseline gap-1.5">
+              <dt>Observed {lowerFirst(measurement.label)}</dt>
+              <dd className="font-medium text-ink-muted">
+                {formatMeasurement(item.observed_value, measurement)}
+              </dd>
+            </div>
+          ) : null}
+          {item.threshold !== null ? (
+            <div className="flex items-baseline gap-1.5">
+              <dt>{thresholdDescription(item.rule_id)}</dt>
+              <dd className="font-medium text-ink-muted">
+                {formatMeasurement(item.threshold, measurement)}
+              </dd>
+            </div>
+          ) : null}
+          {measurement.quantity === "change" && item.window_start && item.window_end ? (
+            <div className="flex items-baseline gap-1.5">
+              <dt>Over the analysis window</dt>
+              <dd className="font-medium text-ink-muted">
+                {formatDateTime(item.window_start)} → {formatDateTime(item.window_end)}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
+    </li>
+  );
+}
+
+/** "Coolant temperature increase" -> "coolant temperature increase". */
+function lowerFirst(value: string): string {
+  return value.length === 0 ? value : value[0].toLowerCase() + value.slice(1);
 }
 
 function Citations({

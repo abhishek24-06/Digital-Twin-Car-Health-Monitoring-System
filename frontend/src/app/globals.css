@@ -48,6 +48,26 @@
   --color-unknown: #8b98ad;
   --color-unknown-soft: #1c2330;
 
+  /* Chart series (constant across themes) ----------------------------- */
+  /* One token per metric key in `src/lib/metrics.ts` (METRICS), mirrored
+     by SERIES_COLORS in `src/components/health/telemetry-chart.tsx`.
+     Tuned to stay visually distinct as thin lines on both the dark canvas
+     and the light surface — never reuse a token across two metrics.
+     `--series-fallback` is reserved for series without a defined token
+     and must not equal any per-metric colour. */
+  --series-coolant-temperature: #f5b544;
+  --series-oil-temperature: #ff5d5d;
+  --series-battery-voltage: #59b0ff;
+  --series-engine-load: #b487ff;
+  --series-rpm: #22d3ee;
+  --series-fuel-level: #2bd97c;
+  --series-speed: #818cf8;
+  --series-intake-air-temperature: #14b8a6;
+  --series-throttle-position: #f472b6;
+  --series-engine-runtime: #8b98ad;
+  --series-odometer: #ea580c;
+  --series-fallback: #64748b;
+
   /* Light theme surface ramp ------------------------------------------- */
   --color-canvas: #f6f7f9;
   --color-surface: #ffffff;
@@ -269,5 +289,325 @@
   }
   .shimmer::after {
     display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Print: incident report only                                        */
+/* ------------------------------------------------------------------ */
+/*
+ * The report lives inside a Radix dialog, which renders through a portal at
+ * the document root — it is *not* a descendant of the page tree. Printing the
+ * whole document therefore captures the app shell, the alerts list, the
+ * backdrop and the dialog's fixed/scroll-constrained chrome. Export uses a
+ * "print root": the report subtree marks itself with `data-print-root`, and
+ * everything that is not on the path to that subtree is hidden here.
+ *
+ * The dialog also runs in the dark theme by default (`:root` tokens are the
+ * graphite ramp), so without an explicit override the report prints near-white
+ * text onto white paper — which is what produced the blank pages. These rules
+ * force the whole print surface back to black-on-white regardless of theme.
+ */
+@media print {
+  /* Sensible paper: A4 portrait with print margins that honour the printer. */
+  @page {
+    size: A4 portrait;
+    margin: 14mm 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0d1117 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  /* Force a light token set so the report's own utilities stay readable. */
+  :root,
+  .dark,
+  .light {
+    --canvas: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f4f5f7;
+    --surface-3: #eceef1;
+    --line: #c9ced6;
+    --line-strong: #9aa3b0;
+    --ink: #0d1117;
+    --ink-muted: #3d4759;
+    --ink-subtle: #5b6577;
+    --grid-line: #eceef1;
+    color-scheme: light;
+  }
+
+  /* --- 1. Hide everything except the report subtree ----------------- */
+  /*
+   * The Radix portal mounts the dialog's overlay + content as direct children
+   * of <body>, sibling to the Next.js app root. Printing the whole document
+   * therefore captures the app shell, the alerts list and the backdrop.
+   *
+   * Strategy: hide every element that is *neither* the report's print root,
+   * *nor* a descendant of it (`[data-print-root] *`), *nor* an ancestor of it
+   * (`:has([data-print-root])`). `display: none` (not `visibility: hidden`) is
+   * used because `visibility` keeps the layout box and leaves blank pages.
+   *
+   * A single three-part `:not()` is used deliberately: an earlier two-rule
+   * form matched the print root itself (an element with the attribute does not
+   * satisfy `:has([data-print-root])` unless it *contains* such a descendant),
+   * which hid the entire report. Exempting `[data-print-root]` explicitly
+   * avoids that.
+   */
+  body
+    *:not(
+      [data-print-root],
+      [data-print-root] *,
+      :has([data-print-root])
+    ) {
+    display: none !important;
+  }
+
+  /* The report root and every descendant stay visible. */
+  [data-print-root],
+  [data-print-root] * {
+    visibility: visible !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* Neutralise the overlay/backdrop entirely (never prints). Handled above by
+   * the display: none sweep, but stated explicitly for the modal overlay. */
+  [data-slot="dialog-overlay"] {
+    display: none !important;
+  }
+
+  /* --- 2. Reset the dialog's screen-only layout --------------------- */
+  /*
+   * The dialog is `fixed`, centred with translate, capped at `calc(100vh-3rem)`
+   * and scrolls internally. None of that survives print pagination: fixed boxes
+   * repeat/fragment, the viewport cap clips, and the inner scroll container
+   * truncates. Force it into normal, auto-height document flow.
+   */
+  [data-slot="dialog-content"] {
+    position: static !important;
+    inset: auto !important;
+    /*
+     * The dialog is a flex column on screen (fixed header, scrolling body).
+     * Chromium does not fragment flex containers, so leaving `display: flex`
+     * makes the whole report monolithic: `break-inside`/`break-before` rules
+     * are ignored and tall blocks (the telemetry chart) straddle page
+     * boundaries instead of moving whole. Print as a plain block so the report
+     * paginates as ordinary document flow.
+     */
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    max-height: none !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    animation: none !important;
+    /*
+     * The dialog is centred with Tailwind's `-translate-x-1/2 -translate-y-1/2`,
+     * which sets the *individual* `translate` property (via `--tw-translate-*`),
+     * not `transform`. Lightning CSS folds a `transform`+`translate`+`rotate`+
+     * `scale` reset into one `transform` shorthand and drops the separate
+     * `translate`, leaving the dialog shifted half its width off the page (and
+     * the report clipped). Reset the Tailwind variables *and* the individual
+     * properties, with a non-`none` value the minifier keeps.
+     */
+    --tw-translate-x: 0 !important;
+    --tw-translate-y: 0 !important;
+    --tw-rotate: 0 !important;
+    --tw-scale-x: 1 !important;
+    --tw-scale-y: 1 !important;
+    translate: 0px 0px !important;
+    rotate: 0deg !important;
+    scale: 1 1 !important;
+    /* Fallback for engines that only honour the shorthand. */
+    transform: none !important;
+  }
+
+  /* The dialog's portal wrapper and any scroll containers must not clip. */
+  [data-slot="dialog-content"] * {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  /* --- 3. The report root flows like a document --------------------- */
+  [data-print-root] {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+    background: #ffffff !important;
+    font-size: 11pt;
+    line-height: 1.45;
+  }
+
+  /* Any scroll container inside the report becomes plain flow. */
+  [data-print-root],
+  [data-print-root] * {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  /* Interactive / screen-only affordances never print. */
+  .print\:hidden,
+  [data-print-root] button,
+  [data-print-root] textarea,
+  [data-print-root] input,
+  [data-print-root] select,
+  [data-print-root] [role="tooltip"] {
+    display: none !important;
+  }
+
+  /* --- 4. Pagination: keep compact blocks whole, let long ones flow -- */
+  [data-print-root] h2,
+  [data-print-root] h3 {
+    break-after: avoid-page;
+    page-break-after: avoid;
+  }
+
+  [data-print-root] h2 + *,
+  [data-print-root] h3 + * {
+    break-before: avoid-page;
+    page-break-before: avoid;
+  }
+
+  /*
+   * Compact, self-contained units stay on one page. Deliberately *not* applied
+   * to <section> or the report root: `break-inside: avoid` on a tall container
+   * is what creates large blank areas and forced overflow.
+   */
+  [data-print-root] dl,
+  [data-print-root] li,
+  [data-print-root] .print-keep,
+  [data-print-root] [data-print-keep] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /*
+   * Collapsible sections (Technical details) are closed by default on screen.
+   * A closed <details> hides its body in print too, so the technical fields
+   * (Incident ID, Rule ID, …) would silently vanish from the exported report.
+   * Force the body visible for print while leaving the on-screen behaviour
+   * untouched.
+   *
+   * Modern Chromium (131+) gates a closed <details>'s body with
+   * `content-visibility: hidden` on the `::details-content` pseudo-element, so
+   * a `display` rule on the children is not enough — the pseudo-element must be
+   * revealed too. Both are set for older and newer engines.
+   */
+  [data-print-root] details:not([open])::details-content {
+    content-visibility: visible !important;
+  }
+
+  [data-print-root] details > *:not(summary) {
+    display: block !important;
+  }
+
+  [data-print-root] details {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* The disclosure chevron is a screen affordance and means nothing on paper. */
+  [data-print-root] details summary svg {
+    display: none !important;
+  }
+
+  /* Long identifiers, VINs and emails must wrap instead of overflowing. */
+  [data-print-root] .font-mono,
+  [data-print-root] dd,
+  [data-print-root] dt,
+  [data-print-root] p,
+  [data-print-root] span {
+    overflow-wrap: anywhere !important;
+    word-break: break-word;
+  }
+
+  /* --- 5. Charts: keep the plot intact and un-clipped ---------------- */
+  /*
+   * Recharts measures its ResponsiveContainer with a ResizeObserver and renders
+   * the plot (axes, grid and the data line) against that measured box.
+   *
+   * The rule for print is therefore *not* to force the SVG's size with CSS:
+   * resizing the SVG out from under Recharts makes it re-render against a box
+   * it did not measure, and the data line disappears (only the axes survive).
+   * Instead we (a) give the chart container a defined, printable height and
+   * (b) only release clipping, letting Recharts draw the line at the size it
+   * measured, scaled to the printable width.
+   *
+   * Recharts also renders each legend entry's swatch as its *own*
+   * `svg.recharts-surface` (a 14x14 icon). A blanket `svg { height: 320px }`
+   * would inflate those swatches and wreck the legend, so all size overrides
+   * are scoped to the plot wrapper, never to a bare `svg`.
+   */
+  [data-print-chart],
+  [data-print-chart] .recharts-responsive-container {
+    display: block !important;
+    width: 100% !important;
+    height: 320px !important;
+    min-height: 320px !important;
+    max-height: none !important;
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  [data-print-chart] .recharts-responsive-container > div,
+  [data-print-chart] .recharts-wrapper {
+    width: 100% !important;
+    height: 320px !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  /* The plot itself fills the wrapper; the legend swatch must stay an icon. */
+  [data-print-chart] .recharts-wrapper > svg.recharts-surface {
+    width: 100% !important;
+    height: 320px !important;
+    overflow: visible !important;
+  }
+
+  [data-print-chart] .recharts-legend-wrapper,
+  [data-print-chart] .recharts-default-legend {
+    max-height: none !important;
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  [data-print-chart] .recharts-legend-item svg.recharts-surface {
+    width: 14px !important;
+    height: 14px !important;
+  }
+
+  /* Keep the chart's caption/empty state readable in grayscale. */
+  [data-print-root] .text-ink-subtle,
+  [data-print-root] .text-ink-muted {
+    color: #3d4759 !important;
+  }
+
+  /* Never print a trailing blank page from a full-height flex spacer. */
+  [data-print-root] > * {
+    flex: none !important;
   }
 }

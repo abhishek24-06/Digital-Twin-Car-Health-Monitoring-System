@@ -62,7 +62,7 @@ def test_engine_healthy_window_produces_healthy_context() -> None:
     assert context.findings == []
     assert context.data_quality.sample_count == 61
     assert context.data_quality.coverage_ratio == 1.0
-    assert context.context_schema_version == "1.2"
+    assert context.context_schema_version == "1.3"
     assert context.rule_engine_version == "1.0"
     assert context.analysis_scope == "historical_window"
     assert len(context.statistics) == 11

@@ -12,6 +12,7 @@ import {
   vehiclesApi,
 } from "@/services/vehicles";
 import { alertsApi } from "@/services/alerts";
+import { workflowApi } from "@/services/workflow";
 import type {
   AlertDetail,
   AlertItem,
@@ -20,11 +21,13 @@ import type {
   HealthContextResponse,
   HistoricalAnalyticsResponse,
   HistoricalRangePreset,
+  IncidentContextResponse,
   LiveHealthStatusResponse,
   PaginatedResponse,
   Severity,
   TelemetryResponse,
   VehicleResponse,
+  WorkflowStateResponse,
 } from "@/types/api";
 
 /** Vehicles the signed-in user owns (backend filters by ownership). */
@@ -72,35 +75,134 @@ export interface TelemetryRangeSpec {
 }
 
 /**
+ * One explicit telemetry window shared by the explorer's label, table and
+ * chart queries — a single source of truth so they can never drift apart.
+ * `endMs` is the window's anchor instant; advancing it re-fetches everything.
+ */
+export interface TelemetryWindow {
+  startMs: number;
+  endMs: number;
+}
+
+/** Point budget requested from `/telemetry/series` (bounded full-window chart). */
+export const TELEMETRY_SERIES_MAX_POINTS = 300;
+
+/**
  * Telemetry for a trailing window.
  *
- * The window is computed inside `queryFn` (not during render) so it always
- * reflects "the last N minutes" at request time, which keeps the polling
- * meaningful and keeps render pure.
+ * By default the window is computed inside `queryFn` (not during render) so it
+ * always reflects "the last N minutes" at request time. Pass an explicit
+ * `window` to pin the query — and the query *key* — to one shared window: the
+ * key then carries the bounds, so whoever advances the window triggers the
+ * refresh and no request can quietly observe a different window than the one
+ * on screen.
  */
 export function useTelemetryWindow(
   vehicleId: string | null | undefined,
   range: TelemetryRangeSpec | null,
-  options: { page?: number; pageSize?: number; enabled?: boolean } = {},
+  options: {
+    page?: number;
+    pageSize?: number;
+    enabled?: boolean;
+    /** Explicit shared window; when present it drives the key and the query. */
+    window?: TelemetryWindow;
+  } = {},
 ) {
-  const { page = 1, pageSize = 100 } = options;
+  const { page = 1, pageSize = 100, window } = options;
+  const startIso = window ? new Date(window.startMs).toISOString() : "";
+  const endIso = window ? new Date(window.endMs).toISOString() : "";
   return useQuery({
-    queryKey: queryKeys.telemetry(vehicleId ?? "none", range?.key ?? "none", page),
+    queryKey: queryKeys.telemetry(
+      vehicleId ?? "none",
+      range?.key ?? "none",
+      page,
+      startIso,
+      endIso,
+    ),
     queryFn: ({ signal }) => {
-      const end = Date.now();
+      const end = window?.endMs ?? Date.now();
+      const start = window?.startMs ?? end - (range?.minutes ?? 60) * 60_000;
       return telemetryApi.list(
         vehicleId as string,
-        {
-          page,
-          pageSize,
-          startTime: new Date(end - (range?.minutes ?? 60) * 60_000).toISOString(),
-          endTime: new Date(end).toISOString(),
-        },
+        { page, pageSize, startTime: new Date(start).toISOString(), endTime: new Date(end).toISOString() },
         signal,
       );
     },
     enabled: Boolean(vehicleId) && Boolean(range) && (options.enabled ?? true),
-    // Live-ish: the simulator streams continuously, so poll gently.
+    // Live-ish: the simulator streams continuously, so poll gently — unless an
+    // explicit window is supplied, whose owner advances it (one shared cadence
+    // for label + table + chart instead of two independent clocks).
+    refetchInterval: window ? false : 20_000,
+    refetchIntervalInBackground: false,
+    placeholderData: (previous) => previous,
+    staleTime: 5_000,
+  });
+}
+
+/**
+ * Full-window chart data (`GET /vehicles/{id}/telemetry/series`).
+ *
+ * Deliberately independent of `useTelemetryWindow`'s pagination: the series
+ * tiles the whole shared window with at most `TELEMETRY_SERIES_MAX_POINTS`
+ * server-bucketed points, so changing the table page never changes what the
+ * chart shows and a 24-hour range never pulls ~86k raw rows into the browser.
+ */
+export function useTelemetrySeries(
+  vehicleId: string | null | undefined,
+  range: TelemetryRangeSpec | null,
+  window: TelemetryWindow | null | undefined,
+  options: { enabled?: boolean } = {},
+) {
+  const startIso = window ? new Date(window.startMs).toISOString() : "";
+  const endIso = window ? new Date(window.endMs).toISOString() : "";
+  return useQuery({
+    queryKey: queryKeys.telemetrySeries(
+      vehicleId ?? "none",
+      range?.key ?? "none",
+      startIso,
+      endIso,
+    ),
+    queryFn: ({ signal }) =>
+      telemetryApi.series(
+        vehicleId as string,
+        {
+          startTime: startIso,
+          endTime: endIso,
+          maxPoints: TELEMETRY_SERIES_MAX_POINTS,
+        },
+        signal,
+      ),
+    enabled:
+      Boolean(vehicleId) &&
+      Boolean(range) &&
+      Boolean(window) &&
+      (options.enabled ?? true),
+    // The shared window's advance is what refetches this; polling here would
+    // be a second clock with its own (drifting) idea of "now".
+    refetchInterval: false,
+    refetchIntervalInBackground: false,
+    placeholderData: (previous) => previous,
+    staleTime: 5_000,
+  });
+}
+
+/**
+ * Derived telemetry-pipeline state for one vehicle (`GET /workflow/state`):
+ * the backend's own view of the simulator lifecycle and the exact newest
+ * persisted sample (`last_telemetry_at`), both from real process/database
+ * signals. Polls on the explorer's cadence so "live" vs "stale" vs "stopped"
+ * claims stay honest; shares its cache entry with the simulation-control view
+ * (same query key shape).
+ */
+export function useTelemetryPipelineState(
+  vehicleId: string | null | undefined,
+) {
+  return useQuery({
+    queryKey: queryKeys.workflowState(vehicleId ?? "none"),
+    queryFn: ({ signal }) =>
+      workflowApi.getState({ vehicle_id: vehicleId as string }, signal),
+    select: (data: WorkflowStateResponse) => data.items[0] ?? null,
+    enabled: Boolean(vehicleId),
     refetchInterval: 20_000,
     refetchIntervalInBackground: false,
     placeholderData: (previous) => previous,
@@ -243,5 +345,19 @@ export function useAlertDetail(
     queryFn: ({ signal }): Promise<AlertDetail> =>
       alertsApi.get(vehicleId as string, alertId as string, signal),
     enabled: Boolean(vehicleId) && Boolean(alertId),
+  });
+}
+
+/**
+ * Authorized owner + vehicle identity for the incident report. Loaded once per
+ * vehicle; the backend already withholds owner PII the viewer may not see, so
+ * the response can be rendered directly.
+ */
+export function useIncidentContext(vehicleId: string | null | undefined) {
+  return useQuery({
+    queryKey: queryKeys.incidentContext(vehicleId ?? "none"),
+    queryFn: ({ signal }): Promise<IncidentContextResponse> =>
+      alertsApi.incidentContext(vehicleId as string, signal),
+    enabled: Boolean(vehicleId),
   });
 }

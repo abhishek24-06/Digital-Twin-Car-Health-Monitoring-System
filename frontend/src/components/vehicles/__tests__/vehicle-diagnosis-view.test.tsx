@@ -79,6 +79,63 @@ const DIAGNOSIS = {
   evidence: [],
 } as unknown as DiagnosisResponse;
 
+/**
+ * A diagnosis whose structured evidence mixes an absolute reading, a
+ * temperature *change*, and a coverage ratio - the exact cases that were
+ * previously rendered as ambiguous, unitless numbers.
+ */
+const EVIDENCE_DIAGNOSIS = {
+  ...DIAGNOSIS,
+  diagnosis: {
+    ...DIAGNOSIS.diagnosis,
+    summary: "Battery voltage is low and the coolant is heating up quickly.",
+    possible_causes: [
+      {
+        cause: "Aging battery",
+        likelihood: "high",
+        matching_evidence: ["BATTERY_VOLTAGE_LOW", "Coolant rose 64.0 °C over the window"],
+        recommended_actions: [],
+      },
+    ],
+    evidence: [
+      {
+        rule_id: "BATTERY_VOLTAGE_LOW",
+        metric: "battery_voltage",
+        observed_value: 10.99,
+        threshold: 12.0,
+        unit: "V",
+        quantity: "instantaneous",
+        message: "Battery voltage is below the configured minimum.",
+        severity: "warning",
+      },
+      {
+        rule_id: "RAPID_COOLANT_RISE",
+        metric: "coolant_temperature",
+        observed_value: 64.0,
+        threshold: 8.0,
+        unit: "C",
+        quantity: "change",
+        message:
+          "Coolant temperature has shown a rapid increase over the analysis window.",
+        severity: "warning",
+        window_start: "2026-02-01T09:00:00Z",
+        window_end: "2026-02-01T09:15:00Z",
+      },
+      {
+        rule_id: "LOW_DATA_COVERAGE",
+        metric: "telemetry",
+        observed_value: 0.1189,
+        threshold: 0.5,
+        unit: "ratio",
+        quantity: "ratio",
+        message:
+          "Telemetry coverage is below the configured minimum; the assessment is less reliable.",
+        severity: "info",
+      },
+    ],
+  },
+} as unknown as DiagnosisResponse;
+
 describe("VehicleDiagnosisView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -180,6 +237,47 @@ describe("VehicleDiagnosisView", () => {
     expect(
       await screen.findByText(/front brake pads are near the wear limit/i),
     ).toBeTruthy();
+  });
+
+  it("renders structured evidence with human labels and correct units", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(agentApi, "ask").mockResolvedValue(EVIDENCE_DIAGNOSIS);
+
+    renderWithProviders(<VehicleDiagnosisView />);
+
+    await user.type(
+      screen.getByLabelText(/question about this vehicle/i),
+      "battery and coolant",
+    );
+    await user.click(screen.getByRole("button", { name: /ask the agent/i }));
+
+    await screen.findByText(/battery voltage is low/i);
+
+    // An absolute reading keeps its unit and a "minimum" threshold label.
+    expect(screen.getByText("Observed battery voltage")).toBeTruthy();
+    expect(screen.getByText("11.0 V")).toBeTruthy();
+    expect(screen.getByText("12.0 V")).toBeTruthy();
+
+    // A temperature *change* is labelled as an increase, never as an absolute
+    // reading, and the threshold is named as an increase too.
+    expect(screen.getByText("Observed coolant temperature increase")).toBeTruthy();
+    expect(screen.getByText("64.0 °C")).toBeTruthy();
+    expect(screen.getAllByText("Configured increase threshold").length).toBeGreaterThan(0);
+    expect(screen.getByText("8.0 °C")).toBeTruthy();
+    expect(screen.getByText("Over the analysis window")).toBeTruthy();
+
+    // A 0-1 coverage ratio is shown as a percentage, not as "0.1189".
+    expect(screen.getByText("Observed telemetry coverage")).toBeTruthy();
+    expect(screen.getByText("11.89%")).toBeTruthy();
+    expect(screen.getByText("50%")).toBeTruthy();
+
+    // The rule id in matching_evidence is humanised, and its prose is untouched.
+    expect(screen.getByText("Battery voltage low")).toBeTruthy();
+    expect(screen.getByText("Coolant rose 64.0 °C over the window")).toBeTruthy();
+
+    // No raw database/API field names leak into the rendered output.
+    expect(screen.queryByText(/observed_value/)).toBeNull();
+    expect(screen.queryByText(/window_start/)).toBeNull();
   });
 });
 

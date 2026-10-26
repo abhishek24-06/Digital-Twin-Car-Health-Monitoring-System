@@ -101,7 +101,36 @@ def test_ground_evidence_metric_match() -> None:
     grounded, warnings = ground_evidence(proposed, context)
     assert len(grounded) == 1
     assert grounded[0].metric == "battery_voltage"
+    assert grounded[0].quantity == "instantaneous"
     assert len(warnings) == 1
+
+
+def test_ground_evidence_preserves_change_quantity_and_window() -> None:
+    start, end = _now(), _now()
+    finding = Finding(
+        rule_id="RAPID_COOLANT_RISE",
+        severity="warning",
+        category="temperature",
+        metric="coolant_temperature",
+        observed_value=11.0,
+        threshold=8.0,
+        unit="C",
+        quantity="change",
+        message="Coolant temperature has shown a rapid increase over the analysis window.",
+        window_start=start,
+        window_end=end,
+    )
+    context = _context(findings=[finding])
+
+    grounded, warnings = ground_evidence(
+        [EvidenceItem(rule_id="RAPID_COOLANT_RISE")], context
+    )
+
+    assert warnings == []
+    assert grounded[0].quantity == "change"
+    assert grounded[0].unit == "C"
+    assert grounded[0].window_start == start
+    assert grounded[0].window_end == end
 
 
 def test_ground_evidence_no_context() -> None:

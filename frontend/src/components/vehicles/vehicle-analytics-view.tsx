@@ -22,7 +22,7 @@ import {
   formatNumber,
   formatTime,
 } from "@/lib/format";
-import { metricLabel, metricUnit } from "@/lib/metrics";
+import { measurementFor, numericText } from "@/lib/measurements";
 import type {
   HistoricalAnalyticsResponse,
   HistoricalRangePreset,
@@ -334,31 +334,32 @@ function MetricTable({ data }: { data: HistoricalAnalyticsResponse }) {
           <tbody className="divide-y divide-line">
             {data.metrics.map((metric) => {
               const trend = data.trends.find((t) => t.metric === metric.metric);
+              const m = measurementFor({ metric: metric.metric });
               return (
                 <tr key={metric.metric}>
                   <td className="py-2 pr-3 font-medium text-ink">
-                    {metricLabel(metric.metric)}
-                    <span className="ml-1 text-[0.65rem] text-ink-subtle">
-                      {metricUnit(metric.metric)}
-                    </span>
+                    {m.label}
+                    {m.unit ? (
+                      <span className="ml-1 text-[0.65rem] text-ink-subtle">{m.unit}</span>
+                    ) : null}
                   </td>
                   <td className="py-2 pr-3 tabular text-ink-subtle">
                     {formatNumber(metric.valid_samples)}
                   </td>
                   <td className="py-2 pr-3 text-right tabular">
-                    {num(metric.min_value)}
+                    {numericText(metric.min_value, m)}
                   </td>
                   <td className="py-2 pr-3 text-right tabular">
-                    {num(metric.mean_value)}
+                    {numericText(metric.mean_value, m)}
                   </td>
                   <td className="py-2 pr-3 text-right tabular">
-                    {num(metric.median_value)}
+                    {numericText(metric.median_value, m)}
                   </td>
                   <td className="py-2 pr-3 text-right tabular">
-                    {num(metric.max_value)}
+                    {numericText(metric.max_value, m)}
                   </td>
                   <td className="py-2 pr-3 text-right tabular">
-                    {num(metric.delta_value)}
+                    {numericText(metric.delta_value, m)}
                   </td>
                   <td className="py-2">
                     {trend ? (
@@ -456,8 +457,4 @@ function HistFact({ label, value }: { label: string; value: string }) {
       <dd className="tabular mt-0.5 text-ink">{value}</dd>
     </div>
   );
-}
-
-function num(value: number | null): string {
-  return value === null ? "—" : formatNumber(value, 1);
 }

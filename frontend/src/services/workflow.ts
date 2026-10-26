@@ -26,8 +26,11 @@ export const workflowApi = {
    * Read-only derived telemetry pipeline state for one or all accessible
    * vehicles. Backend-enforced: a non-admin never sees another user's vehicle.
    */
-  getState: (params?: { vehicle_id?: string }) =>
-    api.get<WorkflowStateResponse>("/workflow/state", { query: params }),
+  getState: (params?: { vehicle_id?: string }, signal?: AbortSignal) =>
+    api.get<WorkflowStateResponse>("/workflow/state", {
+      query: params,
+      ...(signal ? { signal } : {}),
+    }),
 };
 
 /**

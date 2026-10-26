@@ -4,6 +4,7 @@ import type {
   AlertDetail,
   AlertItem,
   AlertStatus,
+  IncidentContextResponse,
   PaginatedResponse,
   Severity,
 } from "@/types/api";
@@ -53,6 +54,17 @@ export const alertsApi = {
       `/vehicles/${vehicleId}/alerts/${alertId}/resolve`,
       body(note),
     ),
+
+  /**
+   * Authorized owner + vehicle identity for an incident report. The backend
+   * returns owner PII (and the VIN) only to the owner or an admin, so the
+   * response is safe to render as-is — it never carries data the caller may not
+   * see.
+   */
+  incidentContext: (vehicleId: string, signal?: AbortSignal) =>
+    api.get<IncidentContextResponse>(`/vehicles/${vehicleId}/incident-context`, {
+      ...(signal ? { signal } : {}),
+    }),
 };
 
 /** Always send an object; omit `note` when blank so the API stores no note. */

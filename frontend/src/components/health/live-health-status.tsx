@@ -6,6 +6,7 @@ import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { InlineAlert } from "@/components/states/feedback";
 import { HealthStatusBadge } from "@/components/health/health-visuals";
 import { formatDuration, formatPercent, formatRelative, formatTime } from "@/lib/format";
+import { formatRatioPercent } from "@/lib/measurements";
 import type {
   LiveFreshnessState,
   LiveHealthStatusResponse,
@@ -156,9 +157,9 @@ export function LiveHealthStatusBody({ status }: { status: LiveHealthStatusRespo
                 <span>—</span>
               ) : (
                 <span className="tabular">
-                  {formatPercent(status.coverage_ratio)}{" "}
+                  {formatRatioPercent(status.coverage_ratio)}{" "}
                   <span className="text-ink-subtle">
-                    / {formatPercent(status.required_coverage)} needed
+                    / {formatRatioPercent(status.required_coverage)} needed
                   </span>
                 </span>
               )

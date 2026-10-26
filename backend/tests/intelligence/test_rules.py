@@ -68,6 +68,13 @@ def _severity(rule_id: str, findings: list) -> str | None:
     return None
 
 
+def _finding_for(rule_id: str, findings: list):
+    for finding in findings:
+        if finding.rule_id == rule_id:
+            return finding
+    return None
+
+
 def test_healthy_window_has_no_findings() -> None:
     findings = _evaluate(
         {
@@ -209,3 +216,102 @@ def test_custom_thresholds_are_honoured() -> None:
         expected_interval_seconds=1.0,
     )
     assert _severity("COOLANT_TEMP_HIGH", findings) == "warning"
+
+
+def test_quantity_distinguishes_absolute_temperature_from_a_rise() -> None:
+    # A window that both peaks high (absolute rule) and climbs fast (change rule).
+    stats = {
+        "coolant_temperature": _stat(
+            "coolant_temperature", first=85.0, last=96.0, maximum=115.0, mean=100.0, count=30
+        )
+    }
+    findings = _evaluate(stats)
+
+    absolute = _finding_for("COOLANT_TEMP_HIGH", findings)
+    assert absolute is not None
+    assert absolute.quantity == "instantaneous"
+    assert absolute.observed_value == 115.0
+
+    rise = _finding_for("RAPID_COOLANT_RISE", findings)
+    assert rise is not None
+    # Same unit as the absolute finding, but a *change*, not a temperature.
+    assert rise.quantity == "change"
+    assert rise.observed_value == 11.0
+    assert rise.threshold == 8.0
+    assert rise.unit == absolute.unit
+    assert rise.window_start is not None and rise.window_end is not None
+
+
+def test_absolute_metric_rules_carry_the_analysis_window() -> None:
+    # An absolute-threshold finding must record the window it was evaluated
+    # over, otherwise the persisted alert carries summary statistics but no
+    # timestamps and no telemetry chart can be built for it.
+    window = _window()
+    stats = {
+        "coolant_temperature": _stat("coolant_temperature", maximum=115.0, mean=112.0),
+        "oil_temperature": _stat("oil_temperature", maximum=115.0, mean=112.0),
+        "battery_voltage": _stat("battery_voltage", minimum=11.0, mean=11.4),
+        "engine_load": _stat("engine_load", mean=70.0),
+        "rpm": _stat("rpm", mean=5000.0),
+        "fuel_level": _stat("fuel_level", minimum=4.0),
+    }
+    engine = HealthRuleEngine()
+    findings = engine.evaluate(
+        statistics=stats,
+        data_quality=_dq(),
+        window=window,
+        expected_interval_seconds=1.0,
+    )
+
+    metric_rule_ids = {
+        "COOLANT_TEMP_HIGH",
+        "OIL_TEMP_HIGH",
+        "BATTERY_VOLTAGE_LOW",
+        "ENGINE_LOAD_HIGH",
+        "RPM_UNUSUAL",
+        "FUEL_LEVEL_LOW",
+    }
+    seen = set()
+    for finding in findings:
+        if finding.rule_id not in metric_rule_ids:
+            continue
+        seen.add(finding.rule_id)
+        assert finding.window_start == window.start, finding.rule_id
+        assert finding.window_end == window.end, finding.rule_id
+    assert seen == metric_rule_ids
+
+
+def test_finding_evidence_records_the_first_and_last_reading() -> None:
+    stats = {
+        "coolant_temperature": _stat(
+            "coolant_temperature",
+            minimum=25.0,
+            maximum=115.0,
+            mean=111.0,
+            first=25.0,
+            last=115.0,
+            count=632,
+        )
+    }
+    finding = _finding_for("COOLANT_TEMP_HIGH", _evaluate(stats))
+    assert finding is not None
+    assert finding.evidence["first"] == 25.0
+    assert finding.evidence["last"] == 115.0
+    assert finding.evidence["sample_count"] == 632
+
+
+def test_data_quality_findings_are_ratio_and_duration() -> None:
+    dq = _dq(sample_count=5, coverage_ratio=0.08, max_gap_seconds=30.0)
+    findings = _evaluate({}, dq)
+
+    coverage = _finding_for("LOW_DATA_COVERAGE", findings)
+    assert coverage is not None
+    assert coverage.quantity == "ratio"
+    assert coverage.unit == "ratio"
+    assert coverage.observed_value == 0.08
+    assert coverage.threshold == 0.5
+
+    gap = _finding_for("TELEMETRY_GAP", findings)
+    assert gap is not None
+    assert gap.quantity == "duration"
+    assert gap.unit == "s"

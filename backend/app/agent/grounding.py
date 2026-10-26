@@ -70,6 +70,7 @@ def _match_metric(item: EvidenceItem, context: HealthContext) -> EvidenceItem | 
             observed_value=item.observed_value,
             threshold=item.threshold,
             unit=stats.unit,
+            quantity="instantaneous",
             message=item.message or f"Metric near latest reported value for {item.metric}",
             severity=None,
         )
@@ -83,8 +84,11 @@ def _from_finding(finding: Finding, *, message: str) -> EvidenceItem:
         observed_value=finding.observed_value,
         threshold=finding.threshold,
         unit=finding.unit,
+        quantity=finding.quantity,
         message=message,
         severity=finding.severity,
+        window_start=finding.window_start,
+        window_end=finding.window_end,
     )
 
 

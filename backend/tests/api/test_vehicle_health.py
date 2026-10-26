@@ -58,7 +58,7 @@ async def test_analyze_creates_healthy_context(
 
     payload = response.json()
     assert payload["vehicle_id"] == vehicle_id
-    assert payload["context_schema_version"] == "1.2"
+    assert payload["context_schema_version"] == "1.3"
     assert payload["rule_engine_version"] == "1.0"
     assert payload["analysis_scope"] == "historical_window"
     assert payload["simulation_run_id"] is None

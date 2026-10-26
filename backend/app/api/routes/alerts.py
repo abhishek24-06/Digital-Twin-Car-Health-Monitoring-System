@@ -8,12 +8,14 @@ from app.dependencies.database import get_alert_service
 from app.models.user import User
 from app.schemas.alert import (
     AlertActionRequest,
+    AlertAnalysisWindow,
     AlertDetail,
     AlertEventItem,
     AlertItem,
 )
 from app.schemas.common import PaginatedResponse
 from app.services.alert_service import AlertService
+from app.services.alert_window import ResolvedAnalysisWindow
 
 router = APIRouter()
 
@@ -21,13 +23,28 @@ AlertStatusFilter = Literal["open", "acknowledged", "resolved"]
 AlertSeverityFilter = Literal["info", "warning", "critical"]
 
 
-def _to_detail(alert, events) -> AlertDetail:
+def _to_window_schema(window: ResolvedAnalysisWindow | None) -> AlertAnalysisWindow | None:
+    """Serialize a resolved analysis window for the API."""
+    if window is None:
+        return None
+    return AlertAnalysisWindow(
+        start=window.start,
+        end=window.end,
+        source=window.source,  # type: ignore[arg-type]
+        derived=window.derived,
+        description=window.describe(),
+        minutes=window.minutes,
+    )
+
+
+def _to_detail(alert, events, window: ResolvedAnalysisWindow | None = None) -> AlertDetail:
     """Compose a detail response without touching the lazy ``events`` relation."""
     item = AlertItem.model_validate(alert)
     return AlertDetail(
         **item.model_dump(),
         evidence=alert.evidence,
         events=[AlertEventItem.model_validate(event) for event in events],
+        analysis_window=_to_window_schema(window),
     )
 
 
@@ -83,7 +100,8 @@ async def get_alert(
     user: Annotated[User, Depends(get_current_user)],
 ) -> AlertDetail:
     alert, events = await alert_service.get_for_user(vehicle_id, alert_id, user)
-    return _to_detail(alert, events)
+    window = await alert_service.resolve_analysis_window(alert)
+    return _to_detail(alert, events, window)
 
 
 @router.post(
@@ -107,7 +125,8 @@ async def acknowledge_alert(
         vehicle_id, alert_id, user, note=payload.note if payload else None
     )
     alert, events = await alert_service.get_for_user(vehicle_id, alert_id, user)
-    return _to_detail(alert, events)
+    window = await alert_service.resolve_analysis_window(alert)
+    return _to_detail(alert, events, window)
 
 
 @router.post(
@@ -132,4 +151,5 @@ async def resolve_alert(
         vehicle_id, alert_id, user, note=payload.note if payload else None
     )
     alert, events = await alert_service.get_for_user(vehicle_id, alert_id, user)
-    return _to_detail(alert, events)
+    window = await alert_service.resolve_analysis_window(alert)
+    return _to_detail(alert, events, window)

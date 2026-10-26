@@ -19,10 +19,15 @@ export const DialogContent = React.forwardRef<
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
+        // `data-slot` is the stable hook the print stylesheet targets: Radix
+        // renders the portal outside the app tree, so a page-scoped selector
+        // cannot reach this node. See the "@media print" block in globals.css.
+        data-slot="dialog-overlay"
         className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out"
       />
       <DialogPrimitive.Content
         ref={ref}
+        data-slot="dialog-content"
         className={cn(
           "fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2",
           "max-h-[calc(100vh-3rem)] overflow-y-auto rounded-xl border border-line bg-surface shadow-[var(--shadow-pop)]",

@@ -3,7 +3,8 @@
 import * as React from "react";
 import { Activity } from "lucide-react";
 import { metricMeta } from "@/lib/metrics";
-import { Sparkline, SERIES_COLORS } from "@/components/health/telemetry-chart";
+import { measurementFor, numericText } from "@/lib/measurements";
+import { Sparkline, seriesColor } from "@/components/health/telemetry-chart";
 import { cn } from "@/lib/utils";
 import type { MetricStatistics, TelemetryResponse } from "@/types/api";
 
@@ -28,8 +29,7 @@ export function MetricTile({
   className?: string;
 }) {
   const meta = metricMeta(metric);
-  const decimals = meta?.decimals ?? 1;
-  const unit = meta?.unit ?? "";
+  const measurement = measurementFor({ metric });
 
   const seriesValues = React.useMemo(
     () =>
@@ -49,7 +49,10 @@ export function MetricTile({
 
   const band =
     statistics && statistics.minimum !== null && statistics.maximum !== null
-      ? `${statistics.minimum.toFixed(decimals)}–${statistics.maximum.toFixed(decimals)}`
+      ? `${numericText(statistics.minimum, measurement)}–${numericText(
+          statistics.maximum,
+          measurement,
+        )}`
       : null;
 
   const isPercentDomain = meta?.domain?.[0] === 0 && meta.domain?.[1] === 100;
@@ -66,20 +69,22 @@ export function MetricTile({
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 truncate text-xs font-medium text-ink-subtle">
             <Activity className="size-3 shrink-0" aria-hidden />
-            {meta?.label ?? metric}
+            {measurement.label}
           </p>
           <p className="tabular mt-2 flex items-baseline gap-1">
             <span className="text-2xl font-semibold tracking-tight text-ink">
-              {current === null ? "—" : current.toFixed(decimals)}
+              {numericText(current, measurement)}
             </span>
-            {unit ? <span className="text-xs text-ink-subtle">{unit}</span> : null}
+            {measurement.unit ? (
+              <span className="text-xs text-ink-subtle">{measurement.unit}</span>
+            ) : null}
           </p>
         </div>
 
         {seriesValues.length > 1 ? (
           <Sparkline
             values={seriesValues}
-            color={SERIES_COLORS[metric] ?? "var(--signal-400)"}
+            color={seriesColor(metric)}
             className="mt-1 shrink-0 opacity-80"
           />
         ) : null}
@@ -89,7 +94,10 @@ export function MetricTile({
         <span className="tabular">
           {band ? (
             <>
-              band <span className="opacity-60">{unit}</span>
+              {band}
+              {measurement.unit ? (
+                <span className="opacity-60"> {measurement.unit}</span>
+              ) : null}
             </>
           ) : (
             "no data"
@@ -101,7 +109,7 @@ export function MetricTile({
               className="h-full rounded-full"
               style={{
                 width: `${Math.max(2, Math.min(100, current))}%`,
-                background: SERIES_COLORS[metric] ?? "var(--signal-400)",
+                background: seriesColor(metric),
               }}
               aria-hidden
             />

@@ -12,6 +12,7 @@ A full-stack vehicle telemetry observability and diagnostics platform: a determi
 | Telemetry REST + live SSE streams | Implemented | `GET/POST …/telemetry`, `…/telemetry/stream`, newest-first pages |
 | Deterministic health scoring | Implemented | Statistics → fixed rules → 100-based score, persisted snapshots |
 | Health alerts with dedup | Implemented | Warning/critical findings → alerts (`dedup_key`), auto-resolve, ack/resolve API |
+| Unit-aware measurements + readable evidence | Implemented | Central registry (`frontend/src/lib/measurements.ts`); finding `quantity` marks absolute vs change vs ratio vs duration; diagnosis/alert evidence rendered with human labels and units |
 | RAG over manufacturer docs | Implemented | Upload → chunk → BGE-M3 embed → pgvector hybrid search → bge-reranker-v2-m3 → cited guidance |
 | AI diagnosis agent | Implemented | LangGraph supervisor + tools, cooldown dedup, persisted diagnoses; needs an LLM provider key |
 | Workflow Monitor | Implemented | Live event bus + SSE + persisted audit table + filterable UI |
@@ -52,8 +53,8 @@ Component details: [`SYSTEM_DOCUMENTATION.md`](SYSTEM_DOCUMENTATION.md) (archite
 
 Real captures of the working app (demo data). Each depicts a feature; behavior is proven by the test suites, not by the pictures.
 
-![Vehicle dashboard showing a 60/100 'Needs attention' assessment with rule findings](docs/assets/vehicle-dashboard-score-60-attention.png)
-*Vehicle dashboard — health score ring, finding list, live metric tiles, and the agent's summary for a 60/100 “Needs attention” assessment (coolant 115.0 °C vs the 110 °C threshold).*
+![Per-vehicle health view showing a 60/100 'Needs attention' assessment with rule findings](docs/assets/vehicle-dashboard-score-60-attention.png)
+*Per-vehicle health view — score ring, finding list, live metric tiles, and the agent's summary for a 60/100 “Needs attention” assessment (coolant 115.0 °C vs the 110 °C threshold). The fleet-level `/dashboard` overview is described in [`SYSTEM_DOCUMENTATION.md`](SYSTEM_DOCUMENTATION.md) §6.6/§11.*
 
 | Screen | What it shows |
 |---|---|
@@ -159,7 +160,7 @@ npm run test:e2e    # playwright (isolated stack)
 # Drive it from the UI: vehicle → Simulation tab (start/stop/restart), or per-docs runbooks.
 ```
 
-API surface: `GET /api/v1/health`, `/health/db`, `/health/deployment`, auth (`/auth/*`), vehicles, telemetry (+`/stream`), health (`/analyze`, `/history`, `/live`), historical-analytics, agent (`/query`, `/events/critical`, `/dashboard`, `/diagnoses*`), simulation, RAG (`/rag/search`, `/rag/health`), admin RAG documents, alerts, workflow (`/events/recent`, `/events/stream`, `/state`, `/status`). Live OpenAPI: `http://localhost:8000/docs`.
+API surface: `GET /api/v1/health`, `/health/db`, `/health/deployment`, fleet (`/fleet/overview`), auth (`/auth/*`), vehicles, telemetry (+`/stream`), health (`/analyze`, `/history`, `/live`), historical-analytics, agent (`/query`, `/events/critical`, `/dashboard`, `/diagnoses*`), simulation, RAG (`/rag/search`, `/rag/health`), admin RAG documents, alerts, workflow (`/events/recent`, `/events/stream`, `/state`, `/status`). Live OpenAPI: `http://localhost:8000/docs`.
 
 ## Evaluation and analysis (synthetic — not real-world validation)
 

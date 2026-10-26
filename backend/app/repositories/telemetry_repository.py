@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
+from math import ceil
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Float, func, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.intelligence.models import SUPPORTED_METRICS
 from app.models.telemetry import TelemetryRecord
 
 logger = logging.getLogger(__name__)
@@ -33,6 +36,31 @@ _INSERT_COLUMNS = (
     "source_event_id",
     "simulation_run_id",
 )
+
+
+@dataclass(frozen=True)
+class SeriesMetricAggregates:
+    """Endpoint and extreme readings of one metric inside one bucket.
+
+    ``first``/``last`` are the *non-null* endpoints (a sample may omit a
+    metric), ``min``/``max`` the extremes. All four describe real stored
+    readings; nothing is interpolated. ``None`` everywhere means the bucket
+    holds no reading for that metric.
+    """
+
+    first: float | None = None
+    last: float | None = None
+    min: float | None = None
+    max: float | None = None
+
+
+@dataclass(frozen=True)
+class SeriesBucket:
+    """Aggregated view of the persisted rows inside one chart bucket."""
+
+    bucket_index: int
+    sample_count: int
+    metrics: dict[str, SeriesMetricAggregates]
 
 
 class TelemetryRepository:
@@ -101,6 +129,92 @@ class TelemetryRepository:
         )
         result = await self._session.scalars(statement)
         return list(result.all()), int(total or 0)
+
+    async def aggregate_series(
+        self,
+        vehicle_id: UUID,
+        *,
+        start_time: datetime,
+        end_time: datetime,
+        bucket_seconds: int,
+    ) -> dict[int, SeriesBucket]:
+        """Per-bucket first/last/min/max for every metric over one window.
+
+        Aggregation runs in the database: a 24-hour window at a 1 Hz ingest
+        rate is ~86k rows, but this returns at most one row per bucket, so the
+        chart path stays bounded under its 20-second poll (the caller never
+        loads raw rows). Buckets are aligned to the window start through epoch
+        arithmetic (timezones cannot shift them) and indexed ``0..N-1``; a row
+        timestamped exactly at ``end_time`` folds into the final bucket so
+        every row the paginated list endpoint can show is represented here
+        too. Values are aggregates of stored readings only — never
+        interpolated. Ordered ``array_agg`` picks each metric's non-null
+        endpoints with the same ``timestamp, id`` tie-break as the list
+        queries; ``literal_column`` is used because SQLAlchemy has no ordered-
+        aggregate helper for PostgreSQL's ``array_agg(x ORDER BY ...)``.
+        """
+        span_seconds = (end_time - start_time).total_seconds()
+        last_index = max(0, ceil(span_seconds / bucket_seconds) - 1)
+        # ``least`` folds rows stamped exactly at ``end_time`` into the final
+        # bucket *inside* the GROUP BY, so the group only exists once and its
+        # aggregates already include those rows.
+        bucket_index = func.least(
+            func.floor(
+                (func.extract("epoch", TelemetryRecord.timestamp) - start_time.timestamp())
+                / bucket_seconds
+            ),
+            last_index,
+        )
+        expressions = [
+            bucket_index.label("bucket_index"),
+            func.count().label("sample_count"),
+        ]
+        for metric in SUPPORTED_METRICS:
+            column = getattr(TelemetryRecord, metric)
+            expressions.extend(
+                [
+                    literal_column(
+                        f'(array_agg("{metric}" ORDER BY "timestamp" ASC, "id" ASC) '
+                        f'FILTER (WHERE "{metric}" IS NOT NULL))[1]',
+                        type_=Float(),
+                    ).label(f"{metric}_first"),
+                    literal_column(
+                        f'(array_agg("{metric}" ORDER BY "timestamp" DESC, "id" ASC) '
+                        f'FILTER (WHERE "{metric}" IS NOT NULL))[1]',
+                        type_=Float(),
+                    ).label(f"{metric}_last"),
+                    func.min(column).label(f"{metric}_min"),
+                    func.max(column).label(f"{metric}_max"),
+                ]
+            )
+
+        statement = (
+            select(*expressions)
+            .where(
+                TelemetryRecord.vehicle_id == vehicle_id,
+                TelemetryRecord.timestamp >= start_time,
+                TelemetryRecord.timestamp <= end_time,
+            )
+            .group_by(bucket_index)
+            .order_by(bucket_index)
+        )
+        buckets: dict[int, SeriesBucket] = {}
+        for row in (await self._session.execute(statement)).all():
+            index = int(row.bucket_index)
+            buckets[index] = SeriesBucket(
+                bucket_index=index,
+                sample_count=int(row.sample_count),
+                metrics={
+                    metric: SeriesMetricAggregates(
+                        first=getattr(row, f"{metric}_first"),
+                        last=getattr(row, f"{metric}_last"),
+                        min=getattr(row, f"{metric}_min"),
+                        max=getattr(row, f"{metric}_max"),
+                    )
+                    for metric in SUPPORTED_METRICS
+                },
+            )
+        return buckets
 
     async def get_recent_telemetry(
         self,

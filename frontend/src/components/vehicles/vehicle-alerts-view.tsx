@@ -7,8 +7,8 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
-  Info,
   ListChecks,
+  Printer,
   ShieldAlert,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -24,24 +24,19 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/pagination";
 import { SegmentedControl, type SelectOption } from "@/components/ui/select-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/states/feedback";
 import { SEVERITY_ICON, SeverityBadge } from "@/components/health/health-visuals";
+import { IncidentReport } from "@/components/vehicles/incident-report";
 import { useAlertDetail, useVehicleAlerts } from "@/hooks/use-vehicle-data";
 import { useAcknowledgeAlert, useResolveAlert } from "@/hooks/use-mutations";
-import { useSessionStore } from "@/lib/session-store";
-import { formatDateTime, formatMetricValue } from "@/lib/format";
-import { metricLabel } from "@/lib/metrics";
-import { cn } from "@/lib/utils";
-import type { AlertDetail, AlertEventItem, AlertItem, AlertStatus } from "@/types/api";
+import { formatDateTime } from "@/lib/format";
+import { measurementFor } from "@/lib/measurements";
+import type { AlertDetail, AlertItem, AlertStatus } from "@/types/api";
 
 const PAGE_SIZE = 20;
 
@@ -65,13 +60,6 @@ const STATUS_TONE: Record<AlertStatus, "critical" | "accent" | "healthy"> = {
   open: "critical",
   acknowledged: "accent",
   resolved: "healthy",
-};
-
-const EVENT_LABEL: Record<string, string> = {
-  created: "Created",
-  recurred: "Recurred",
-  acknowledged: "Acknowledged",
-  resolved: "Resolved",
 };
 
 /**
@@ -259,6 +247,12 @@ function AlertRow({
 }) {
   const Icon = SEVERITY_ICON[alert.severity];
   const resolved = alert.status === "resolved";
+  // Rule-aware so a rapid-rise alert is not labelled like an absolute reading.
+  const measurement = measurementFor({
+    ruleId: alert.rule_id,
+    metric: alert.metric,
+    unit: alert.unit,
+  });
 
   return (
     <li className="flex flex-wrap items-start gap-3 px-4 py-3 transition-colors hover:bg-surface-2 sm:px-5">
@@ -299,7 +293,7 @@ function AlertRow({
         <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.65rem] text-ink-subtle">
           <span className="font-mono">{alert.rule_id}</span>
           {alert.category ? <span>· {alert.category}</span> : null}
-          {alert.metric ? <span>· {metricLabel(alert.metric)}</span> : null}
+          {alert.metric ? <span>· {measurement.label}</span> : null}
           <span className="inline-flex items-center gap-1">
             <Clock className="size-3" aria-hidden />· seen{" "}
             {formatDateTime(alert.first_seen_at)} → {formatDateTime(alert.last_seen_at)}
@@ -343,7 +337,7 @@ function AlertDetailDialog({
 
   return (
     <Dialog open={Boolean(alertId)} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] max-w-4xl flex-col overflow-hidden p-0 print:static print:max-h-none print:w-auto print:max-w-none print:border-0 print:bg-transparent print:shadow-none">
         {detail.isPending && alertId ? (
           <DialogBody className="space-y-3">
             <Skeleton className="h-5 w-64" />
@@ -387,222 +381,94 @@ function AlertEditor({
   const resolve = useResolveAlert(vehicleId);
   const [note, setNote] = React.useState("");
   const actionError = acknowledge.error ?? resolve.error;
+  const busy = acknowledge.isPending || resolve.isPending;
 
   return (
-    <>
-      <DialogHeader>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <SeverityBadge severity={alert.severity} />
-          <Badge tone={STATUS_TONE[alert.status]} size="sm">
-            {alert.status}
-          </Badge>
-          {alert.provisional ? (
-            <Badge tone="unknown" size="sm">
-              provisional
-            </Badge>
+    <IncidentReport
+      vehicleId={vehicleId}
+      alert={alert}
+      note={note}
+      onNoteChange={setNote}
+      footer={
+        <DialogFooter className="flex-wrap print:hidden">
+          {actionError ? (
+            <div className="w-full">
+              <ErrorState error={actionError} compact />
+            </div>
           ) : null}
-        </div>
-        <DialogTitle className="mt-1">{alert.title}</DialogTitle>
-        <DialogDescription>{alert.message}</DialogDescription>
-      </DialogHeader>
-
-      <DialogBody className="space-y-4">
-        {actionError ? <ErrorState error={actionError} compact /> : null}
-
-        <AlertFacts alert={alert} />
-
-        <EvidenceBlock evidence={alert.evidence} />
-
-        <section>
-          <h3 className="mb-2 text-[0.68rem] font-semibold uppercase tracking-wider text-ink-subtle">
-            Audit history
-          </h3>
-          <AlertTimeline events={alert.events} />
-        </section>
-
-        {alert.status !== "resolved" ? (
-          <label className="block">
-            <span className="mb-1 block text-[0.62rem] uppercase tracking-wider text-ink-subtle">
-              Note (optional, recorded in the audit history)
-            </span>
-            <Textarea
-              value={note}
-              rows={2}
-              maxLength={2000}
-              placeholder="Add context for the next reader…"
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </label>
-        ) : null}
-      </DialogBody>
-
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
-        {alert.status === "open" ? (
-          <Button
-            variant="outline"
-            loading={acknowledge.isPending}
-            disabled={resolve.isPending}
-            onClick={() => acknowledge.mutate({ alertId: alert.id, note })}
-          >
-            Acknowledge
+          <Button variant="ghost" onClick={onClose}>
+            Close
           </Button>
-        ) : null}
-        {alert.status !== "resolved" ? (
-          <Button
-            loading={resolve.isPending}
-            disabled={acknowledge.isPending}
-            onClick={() => resolve.mutate({ alertId: alert.id, note })}
-          >
-            Resolve
+          <Button variant="outline" onClick={() => printReport(alert)}>
+            <Printer aria-hidden />
+            Export report
           </Button>
-        ) : null}
-      </DialogFooter>
-    </>
-  );
-}
-
-function AlertFacts({ alert }: { alert: AlertDetail }) {
-  return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-3">
-      <Fact label="Rule" value={alert.rule_id} mono />
-      <Fact label="Category" value={alert.category ?? "—"} />
-      <Fact label="Occurrences" value={String(alert.occurrence_count)} />
-      <Fact
-        label="Observed"
-        value={withUnit(alert.observed_value, alert.unit)}
-      />
-      <Fact label="Threshold" value={withUnit(alert.threshold, alert.unit)} />
-      <Fact
-        label="Confidence"
-        value={
-          alert.confidence === null ? "—" : `${(alert.confidence * 100).toFixed(0)}%`
-        }
-      />
-      <Fact label="First seen" value={formatDateTime(alert.first_seen_at)} />
-      <Fact label="Last seen" value={formatDateTime(alert.last_seen_at)} />
-      <Fact
-        label="Run"
-        value={alert.simulation_run_id ?? "current session"}
-        mono={Boolean(alert.simulation_run_id)}
-      />
-      {alert.acknowledged_at ? (
-        <Fact label="Acknowledged" value={formatDateTime(alert.acknowledged_at)} />
-      ) : null}
-      {alert.acknowledge_note ? (
-        <Fact label="Ack note" value={alert.acknowledge_note} />
-      ) : null}
-      {alert.resolved_at ? (
-        <Fact label="Resolved" value={formatDateTime(alert.resolved_at)} />
-      ) : null}
-      {alert.resolution_note ? (
-        <Fact label="Resolve note" value={alert.resolution_note} />
-      ) : null}
-    </dl>
-  );
-}
-
-function Fact({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[0.62rem] uppercase tracking-wider text-ink-subtle">{label}</dt>
-      <dd className={cn("mt-0.5 break-words text-ink", mono && "font-mono text-[0.68rem]")}>
-        {value}
-      </dd>
-    </div>
-  );
-}
-
-function EvidenceBlock({ evidence }: { evidence: Record<string, unknown> | null }) {
-  const entries = Object.entries(evidence ?? {});
-  if (entries.length === 0) {
-    return (
-      <p className="flex items-center gap-1.5 text-xs text-ink-subtle">
-        <Info className="size-3.5" aria-hidden />
-        No additional evidence recorded for this alert.
-      </p>
-    );
-  }
-  return (
-    <section>
-      <h3 className="mb-2 text-[0.68rem] font-semibold uppercase tracking-wider text-ink-subtle">
-        Evidence
-      </h3>
-      <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-xs sm:grid-cols-2">
-        {entries.map(([key, value]) => (
-          <div key={key} className="min-w-0">
-            <dt className="font-mono text-[0.65rem] text-ink-subtle">{key}</dt>
-            <dd className="tabular mt-0.5 break-words text-ink">
-              {formatEvidenceValue(value)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-function AlertTimeline({ events }: { events: AlertEventItem[] }) {
-  const currentUserId = useSessionStore((state) => state.user?.id ?? null);
-
-  if (events.length === 0) {
-    return <p className="text-xs text-ink-subtle">No transitions recorded yet.</p>;
-  }
-
-  return (
-    <ul className="space-y-1.5">
-      {events.map((event) => (
-        <li
-          key={event.id}
-          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-line bg-surface-2 px-3 py-2 text-xs"
-        >
-          <span className="font-medium text-ink">
-            {EVENT_LABEL[event.event_type] ?? event.event_type}
-          </span>
-          {event.from_status || event.to_status ? (
-            <span className="text-[0.65rem] uppercase tracking-wider text-ink-subtle">
-              {event.from_status ?? "—"} → {event.to_status ?? "—"}
-            </span>
+          {alert.status === "open" ? (
+            <Button
+              variant="outline"
+              loading={acknowledge.isPending}
+              disabled={busy}
+              onClick={() => acknowledge.mutate({ alertId: alert.id, note })}
+            >
+              Acknowledge
+            </Button>
           ) : null}
-          <span className="text-[0.65rem] text-ink-subtle">
-            {actorLabel(event, currentUserId)}
-          </span>
-          <span className="tabular ml-auto text-[0.65rem] text-ink-subtle">
-            {formatDateTime(event.created_at)}
-          </span>
-          {event.note ? (
-            <span className="w-full text-ink-muted">“{event.note}”</span>
+          {alert.status !== "resolved" ? (
+            <Button
+              loading={resolve.isPending}
+              disabled={busy}
+              onClick={() => resolve.mutate({ alertId: alert.id, note })}
+            >
+              Resolve
+            </Button>
           ) : null}
-        </li>
-      ))}
-    </ul>
+        </DialogFooter>
+      }
+    />
   );
 }
 
-function actorLabel(event: AlertEventItem, currentUserId: string | null): string {
-  if (event.actor_user_id === null) return "System";
-  if (currentUserId && event.actor_user_id === currentUserId) return "You";
-  return "Another user";
+/**
+ * Browser-printable incident report.
+ *
+ * There is no PDF service in this application, so export uses the platform's
+ * print path. The dialog's report content marks itself with `data-print-root`
+ * (see `IncidentReport`), and the `@media print` block in `globals.css` hides
+ * everything else — the app shell, the alerts list, the backdrop and the
+ * modal's own controls — while resetting the dialog out of its fixed,
+ * viewport-capped, internally-scrolling layout so the report paginates as
+ * normal document flow.
+ *
+ * A short heading is written into the document title so the printed sheet and
+ * any "Save as PDF" output are identifiable, then the previous title is
+ * restored. The listener is removed on `afterprint`, and re-printing before the
+ * first dialog closes cannot stack handlers because the previous listener
+ * restores and removes itself exactly once.
+ */
+function printReport(alert: AlertDetail) {
+  if (typeof window === "undefined") return;
+
+  const previousTitle = document.title;
+  const previousPrintState = document.documentElement.dataset.printing;
+
+  document.title = `Incident ${alert.id}`;
+  // Exposes the print-in-progress state to CSS/observers; the print stylesheet
+  // itself keys off `@media print`, so this is purely a hook for the handler.
+  document.documentElement.dataset.printing = "true";
+
+  const cleanup = () => {
+    document.title = previousTitle;
+    if (previousPrintState === undefined) {
+      delete document.documentElement.dataset.printing;
+    } else {
+      document.documentElement.dataset.printing = previousPrintState;
+    }
+    window.removeEventListener("afterprint", cleanup);
+  };
+
+  window.addEventListener("afterprint", cleanup);
+  // `print()` is synchronous for the layout/style pass and blocks on the native
+  // dialog, so the print root and print styles are already in effect here.
+  window.print();
 }
 
-function withUnit(value: number | null, unit: string | null): string {
-  if (value === null) return "—";
-  const formatted = formatMetricValue(value, unit ?? undefined);
-  return unit ? `${formatted} ${unit}` : formatted;
-}
-
-function formatEvidenceValue(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}

@@ -16,7 +16,12 @@ from app.models.user import User
 from app.repositories.telemetry_repository import TelemetryRepository
 from app.repositories.vehicle_repository import VehicleRepository
 from app.schemas.common import PaginatedResponse
-from app.schemas.telemetry import TelemetryCreate, TelemetryResponse
+from app.schemas.telemetry import (
+    TelemetryCreate,
+    TelemetryResponse,
+    TelemetrySeriesParams,
+    TelemetrySeriesResponse,
+)
 from app.services.telemetry_service import TelemetryService
 from app.services.vehicle_access import ensure_vehicle_access
 
@@ -75,6 +80,36 @@ async def list_telemetry(
         page=page,
         page_size=page_size,
         total=total,
+    )
+
+
+@router.get(
+    "/series",
+    response_model=TelemetrySeriesResponse,
+    summary="Chart series (bounded)",
+    description=(
+        "Bounded, chronological chart data for one explicit, timezone-aware "
+        "window. The window is split into at most max_points bucketed points "
+        "aggregated server-side, so a full-range chart never loads raw rows "
+        "and stays independent of the paginated list endpoint: the series "
+        "always covers the whole window. Values are real stored readings — a "
+        "transient spike inside a bucket is kept at its extreme, everything "
+        "else at the newest reading — and empty buckets are honest nulls, "
+        "never invented samples."
+    ),
+)
+async def telemetry_chart_series(
+    vehicle_id: UUID,
+    telemetry_service: Annotated[TelemetryService, Depends(get_telemetry_service)],
+    user: Annotated[User, Depends(get_current_user)],
+    params: Annotated[TelemetrySeriesParams, Query()],
+) -> TelemetrySeriesResponse:
+    return await telemetry_service.get_telemetry_series_for_user(
+        vehicle_id,
+        user,
+        start_time=params.start_time,
+        end_time=params.end_time,
+        max_points=params.max_points,
     )
 
 

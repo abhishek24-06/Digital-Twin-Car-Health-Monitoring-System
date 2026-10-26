@@ -11,10 +11,12 @@ from app.rag.rag_service import RAGService
 from app.repositories.alert_repository import AlertRepository
 from app.repositories.health_snapshot_repository import HealthSnapshotRepository
 from app.repositories.telemetry_repository import TelemetryRepository
+from app.repositories.user_repository import UserRepository
 from app.repositories.vehicle_repository import VehicleRepository
 from app.services.alert_service import AlertService
 from app.services.auth_service import AuthService, UserService
 from app.services.historical_analytics_service import HistoricalAnalyticsService
+from app.services.incident_service import IncidentService
 from app.services.telemetry_service import TelemetryService
 from app.services.vehicle_health_service import VehicleHealthService
 from app.services.vehicle_service import VehicleService
@@ -85,6 +87,18 @@ def get_agent_service(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> AgentService:
     return AgentService(session)
+
+
+def get_incident_service(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> IncidentService:
+    """Request-scoped incident-report read model (owner/vehicle/telemetry meta)."""
+    return IncidentService(
+        session=session,
+        vehicle_repository=VehicleRepository(session),
+        telemetry_repository=TelemetryRepository(session),
+        user_repository=UserRepository(session),
+    )
 
 
 def get_rag_service(

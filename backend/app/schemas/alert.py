@@ -3,10 +3,35 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class AlertAnalysisWindow(BaseModel):
+    """The bounded time range an alert's metric may be charted over.
+
+    ``source`` states where the range came from, so a consumer never presents
+    a derived range as if it were the original recorded analysis window:
+
+    * ``recorded`` — stored on the finding itself.
+    * ``snapshot`` — stored on the health snapshot that produced the finding.
+    * ``derived``  — computed from the detection timestamp and the configured
+      analysis-window length (the alert stored no range at all).
+    """
+
+    start: datetime
+    end: datetime
+    source: Literal["recorded", "snapshot", "derived"]
+    #: True only for a derived range.
+    derived: bool
+    #: Human-readable statement of what the range is.
+    description: str
+    #: Length of the range in minutes.
+    minutes: float
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AlertEventItem(BaseModel):
@@ -62,6 +87,10 @@ class AlertDetail(AlertItem):
 
     evidence: dict[str, Any] | None = None
     events: list[AlertEventItem] = Field(default_factory=list)
+    #: The bounded range the alert's metric may be charted over, with its
+    #: provenance. ``None`` when no valid range could be established, in which
+    #: case the report must show an honest empty state.
+    analysis_window: AlertAnalysisWindow | None = None
 
 
 class AlertActionRequest(BaseModel):

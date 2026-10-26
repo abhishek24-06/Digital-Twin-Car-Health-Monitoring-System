@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -8,6 +8,8 @@ import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.intelligence.models import CONTEXT_SCHEMA_VERSION
+from app.models.health_snapshot import HealthSnapshot
 from app.repositories.alert_repository import AlertRepository
 from app.repositories.vehicle_repository import VehicleRepository
 from app.services.alert_service import AlertService
@@ -35,6 +37,15 @@ def _finding(severity: str = "critical", rule_id: str = "COOLANT_TEMP_HIGH") -> 
         "confidence": 0.9,
         "evidence": {"sample_count": 40},
     }
+
+
+def _finding_with_window(
+    start: datetime, end: datetime, severity: str = "critical"
+) -> dict:
+    finding = _finding(severity)
+    finding["window_start"] = start.isoformat()
+    finding["window_end"] = end.isoformat()
+    return finding
 
 
 async def _seed_alert(session: AsyncSession, vehicle_id: str, findings: list[dict] | None = None):
@@ -119,6 +130,86 @@ async def test_get_alert_detail_includes_history(
     assert body["evidence"]["observed_value"] == 120.0
     assert [e["event_type"] for e in body["events"]] == ["created"]
     assert body["events"][0]["actor_user_id"] is None
+
+
+async def test_alert_detail_exposes_the_recorded_analysis_window(
+    auth_client: httpx.AsyncClient, sample_vehicle: dict, session: AsyncSession
+) -> None:
+    vehicle_id = sample_vehicle["id"]
+    end = datetime.now(UTC)
+    start = end - timedelta(minutes=15)
+    service = AlertService(
+        session=session,
+        vehicle_repository=VehicleRepository(session),
+        alert_repository=AlertRepository(session),
+    )
+    snapshot = SimpleNamespace(
+        id=uuid4(),
+        vehicle_id=UUID(vehicle_id),
+        generated_at=end,
+        context_json={"findings": [_finding_with_window(start, end)], "provisional": False},
+    )
+    [alert] = await service.sync_from_snapshot(snapshot)
+
+    response = await auth_client.get(f"{ALERT_BASE.format(vehicle_id=vehicle_id)}/{alert.id}")
+    assert response.status_code == 200, response.text
+    window = response.json()["analysis_window"]
+    assert window["source"] == "recorded"
+    assert window["derived"] is False
+    assert window["start"] == start.isoformat().replace("+00:00", "Z")
+    assert window["end"] == end.isoformat().replace("+00:00", "Z")
+    assert window["minutes"] == 15.0
+
+
+async def test_alert_detail_recovers_the_snapshot_window(
+    auth_client: httpx.AsyncClient, sample_vehicle: dict, session: AsyncSession
+) -> None:
+    vehicle_id = sample_vehicle["id"]
+    end = datetime.now(UTC)
+    start = end - timedelta(minutes=5)
+    snapshot = HealthSnapshot(
+        vehicle_id=UUID(vehicle_id),
+        generated_at=end,
+        window_start=start,
+        window_end=end,
+        sample_count=42,
+        health_status="critical",
+        confidence=0.9,
+        context_schema_version=CONTEXT_SCHEMA_VERSION,
+        context_json={"findings": [_finding()], "provisional": False},
+    )
+    session.add(snapshot)
+    await session.flush()
+
+    service = AlertService(
+        session=session,
+        vehicle_repository=VehicleRepository(session),
+        alert_repository=AlertRepository(session),
+    )
+    [alert] = await service.sync_from_snapshot(snapshot)
+
+    response = await auth_client.get(f"{ALERT_BASE.format(vehicle_id=vehicle_id)}/{alert.id}")
+    assert response.status_code == 200, response.text
+    window = response.json()["analysis_window"]
+    assert window["source"] == "snapshot"
+    assert window["derived"] is False
+    assert window["start"] == start.isoformat().replace("+00:00", "Z")
+    assert window["end"] == end.isoformat().replace("+00:00", "Z")
+
+
+async def test_alert_detail_derives_a_window_when_none_was_recorded(
+    auth_client: httpx.AsyncClient, sample_vehicle: dict, session: AsyncSession
+) -> None:
+    vehicle_id = sample_vehicle["id"]
+    [alert] = await _seed_alert(session, vehicle_id)
+
+    response = await auth_client.get(f"{ALERT_BASE.format(vehicle_id=vehicle_id)}/{alert.id}")
+    assert response.status_code == 200, response.text
+    window = response.json()["analysis_window"]
+    assert window["source"] == "derived"
+    assert window["derived"] is True
+    assert window["minutes"] > 0
+    assert "Derived window" in window["description"]
 
 
 async def test_acknowledge_then_resolve_flow(

@@ -15,7 +15,9 @@ from pydantic import BaseModel, Field
 
 #: Version of the Vehicle Health Context schema. Bump when the shape changes.
 #: 1.2 added ``analysis_scope`` (current-session vs historical window).
-CONTEXT_SCHEMA_VERSION = "1.2"
+#: 1.3 added ``Finding.quantity`` (what kind of quantity a finding reports, so
+#: a "°C increase" is never rendered as an absolute "°C" temperature).
+CONTEXT_SCHEMA_VERSION = "1.3"
 
 #: Version of the deterministic rule/analysis engine.
 RULE_ENGINE_VERSION = "1.0"
@@ -36,6 +38,14 @@ BaselineStatus = Literal["within", "elevated", "depressed", "insufficient_histor
 #: bounded *historical window* that may span several runs and legacy rows.
 #: Historical assessments never count as current health.
 AnalysisScope = Literal["current_session", "historical_window"]
+
+#: What kind of quantity a finding reports. ``unit`` alone cannot distinguish an
+#: absolute temperature from a temperature *change* (both are "C"), so the rule
+#: engine states the semantics explicitly and the presentation layer renders
+#: accordingly. ``change`` values are deltas over the analysis window; ``ratio``
+#: values are 0–1 fractions; ``duration`` values are seconds; ``count`` values
+#: are dimensionless tallies.
+ValueQuantity = Literal["instantaneous", "change", "ratio", "duration", "count", "score"]
 
 #: Physical units for every supported telemetry metric.
 METRIC_UNITS: dict[str, str] = {
@@ -150,6 +160,9 @@ class Finding(BaseModel):
     observed_value: float | None = None
     threshold: float | None = None
     unit: str | None = None
+    #: Semantics of ``observed_value``/``threshold``. ``None`` for legacy
+    #: contexts that predate this field; treat those as ``instantaneous``.
+    quantity: ValueQuantity | None = None
     message: str
     confidence: float | None = None
     evidence: dict[str, Any] = Field(default_factory=dict)

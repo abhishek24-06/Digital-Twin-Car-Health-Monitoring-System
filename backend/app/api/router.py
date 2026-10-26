@@ -8,6 +8,7 @@ from app.api.routes import (
     fleet,
     health,
     historical_analytics,
+    incident,
     rag,
     simulation,
     telemetry,
@@ -62,3 +63,4 @@ api_router.include_router(
     prefix="/vehicles/{vehicle_id}/alerts",
     tags=["Alerts"],
 )
+api_router.include_router(incident.router, prefix="/vehicles", tags=["Incidents"])

@@ -11,6 +11,7 @@ import type {
   PaginatedResponse,
   TelemetryCreate,
   TelemetryResponse,
+  TelemetrySeriesResponse,
   VehicleCreate,
   VehicleResponse,
   VehicleUpdate,
@@ -69,6 +70,27 @@ export const telemetryApi = {
   /** Advanced/dev-only manual sample submission (kept off the primary UX). */
   create: (vehicleId: string, payload: TelemetryCreate) =>
     api.post<TelemetryResponse>(`/vehicles/${vehicleId}/telemetry`, payload),
+
+  /**
+   * Bounded chart data for one explicit window (`GET .../telemetry/series`).
+   *
+   * Server-side bucketed so the browser never loads raw rows: the response
+   * tiles the whole window with at most `maxPoints` points, independent of
+   * the paginated `list` the table uses.
+   */
+  series: (
+    vehicleId: string,
+    params: { startTime: string; endTime: string; maxPoints?: number },
+    signal?: AbortSignal,
+  ) =>
+    api.get<TelemetrySeriesResponse>(`/vehicles/${vehicleId}/telemetry/series`, {
+      query: {
+        start_time: params.startTime,
+        end_time: params.endTime,
+        max_points: params.maxPoints,
+      },
+      ...(signal ? { signal } : {}),
+    }),
 };
 
 /** Phase 3 deterministic health analysis. */

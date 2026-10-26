@@ -20,6 +20,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, NotFoundError
 from app.intelligence.rules import (
     INSUFFICIENT_DATA_RULE,
@@ -40,7 +41,9 @@ from app.models.alert import (
 )
 from app.models.user import User
 from app.repositories.alert_repository import AlertRepository
+from app.repositories.health_snapshot_repository import HealthSnapshotRepository
 from app.repositories.vehicle_repository import VehicleRepository
+from app.services.alert_window import ResolvedAnalysisWindow, resolve_analysis_window
 from app.services.vehicle_access import ensure_vehicle_access
 
 logger = logging.getLogger(__name__)
@@ -124,10 +127,16 @@ class AlertService:
         session: AsyncSession,
         vehicle_repository: VehicleRepository,
         alert_repository: AlertRepository,
+        health_snapshot_repository: HealthSnapshotRepository | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self._session = session
         self._vehicle_repository = vehicle_repository
         self._alert_repository = alert_repository
+        self._health_snapshot_repository = health_snapshot_repository or HealthSnapshotRepository(
+            session
+        )
+        self._settings = settings or get_settings()
 
     # ------------------------------------------------------------------
     # Materialization (background monitor -> alerts)
@@ -338,6 +347,28 @@ class AlertService:
         alert = await self._get_scoped_alert(vehicle_id, alert_id, user)
         events = await self._alert_repository.list_events(alert.id)
         return alert, events
+
+    async def resolve_analysis_window(self, alert: Alert) -> ResolvedAnalysisWindow | None:
+        """The bounded range this alert's metric may be charted over.
+
+        Prefers the range recorded on the finding itself, falls back to the
+        range recorded on the health snapshot that produced it, and finally to
+        a deterministic range derived from the detection timestamp. Returns
+        ``None`` when no valid range exists, so a chart is never built from an
+        invented window.
+        """
+        snapshot_window: tuple[datetime | None, datetime | None] | None = None
+        if alert.snapshot_id is not None:
+            snapshot = await self._health_snapshot_repository.get_by_id(alert.snapshot_id)
+            if snapshot is not None:
+                snapshot_window = (snapshot.window_start, snapshot.window_end)
+
+        return resolve_analysis_window(
+            evidence=alert.evidence,
+            snapshot_window=snapshot_window,
+            detected_at=alert.last_seen_at,
+            derived_minutes=float(self._settings.health_analysis_window_minutes),
+        )
 
     async def acknowledge_for_user(
         self,

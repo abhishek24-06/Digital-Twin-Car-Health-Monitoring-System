@@ -87,7 +87,7 @@ async def test_analyze_vehicle_persists_snapshot(
     assert snapshot.vehicle_id == vehicle_id
     assert snapshot.health_status == "healthy"
     assert snapshot.health_score == 100.0
-    assert snapshot.context_schema_version == "1.2"
+    assert snapshot.context_schema_version == "1.3"
     assert snapshot.context_json["health_status"] == "healthy"
     assert snapshot.context_json["analysis_scope"] == "historical_window"
     assert snapshot.context_json["data_sufficiency"] == "sufficient_data"

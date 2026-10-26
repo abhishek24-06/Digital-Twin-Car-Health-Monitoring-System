@@ -15,6 +15,7 @@ from app.intelligence.models import (
     DataQuality,
     Finding,
     MetricStatistics,
+    ValueQuantity,
 )
 
 INSUFFICIENT_DATA_RULE = "INSUFFICIENT_DATA"
@@ -61,15 +62,19 @@ class HealthRuleEngine:
         confidence = self._data_confidence(data_quality)
         findings: list[Finding] = []
         for stat in statistics.values():
-            findings.extend(self._metric_rules(stat, confidence))
+            findings.extend(self._metric_rules(stat, confidence, window))
             findings.extend(self._rapid_rise_rules(stat, confidence, window))
         findings.extend(
-            self._data_quality_rules(data_quality, confidence, expected_interval_seconds)
+            self._data_quality_rules(
+                data_quality, confidence, expected_interval_seconds, window
+            )
         )
         findings.sort(key=lambda f: (f.rule_id, f.severity))
         return findings
 
-    def _metric_rules(self, stat: MetricStatistics, confidence: float) -> list[Finding]:
+    def _metric_rules(
+        self, stat: MetricStatistics, confidence: float, window: AnalysisWindow
+    ) -> list[Finding]:
         t = self._t
         findings: list[Finding] = []
         c = confidence
@@ -86,6 +91,7 @@ class HealthRuleEngine:
                         t.coolant_max_critical,
                         c,
                         "Coolant temperature is significantly elevated relative to the configured threshold.",
+                            window=window,
                     )
                 )
             elif stat.maximum > t.coolant_max_warning:
@@ -99,6 +105,7 @@ class HealthRuleEngine:
                         t.coolant_max_warning,
                         c,
                         "Coolant temperature is elevated relative to the configured threshold.",
+                            window=window,
                     )
                 )
 
@@ -114,6 +121,7 @@ class HealthRuleEngine:
                         t.oil_max_critical,
                         c,
                         "Oil temperature is significantly elevated relative to the configured threshold.",
+                            window=window,
                     )
                 )
             elif stat.maximum > t.oil_max_warning:
@@ -127,6 +135,7 @@ class HealthRuleEngine:
                         t.oil_max_warning,
                         c,
                         "Oil temperature is elevated relative to the configured threshold.",
+                            window=window,
                     )
                 )
 
@@ -142,6 +151,7 @@ class HealthRuleEngine:
                         t.battery_min_critical,
                         c,
                         "Battery voltage is significantly below the configured threshold.",
+                            window=window,
                     )
                 )
             elif stat.minimum is not None and stat.minimum < t.battery_min_warning:
@@ -155,6 +165,7 @@ class HealthRuleEngine:
                         t.battery_min_warning,
                         c,
                         "Battery voltage is below the configured threshold.",
+                            window=window,
                     )
                 )
             if stat.maximum is not None and stat.maximum > t.battery_max_warning:
@@ -168,6 +179,7 @@ class HealthRuleEngine:
                         t.battery_max_warning,
                         c,
                         "Battery voltage is above the configured threshold.",
+                            window=window,
                     )
                 )
 
@@ -183,6 +195,7 @@ class HealthRuleEngine:
                         t.engine_load_mean_critical,
                         c,
                         "Engine load is significantly elevated relative to the configured threshold.",
+                            window=window,
                     )
                 )
             elif stat.mean > t.engine_load_mean_warning:
@@ -196,6 +209,7 @@ class HealthRuleEngine:
                         t.engine_load_mean_warning,
                         c,
                         "Engine load is elevated relative to the configured threshold.",
+                            window=window,
                     )
                 )
 
@@ -210,6 +224,7 @@ class HealthRuleEngine:
                     t.rpm_mean_warning,
                     c,
                     "Sustained engine speed is above the configured threshold.",
+                        window=window,
                 )
             )
 
@@ -225,6 +240,7 @@ class HealthRuleEngine:
                         t.fuel_min_critical,
                         c,
                         "Fuel level is significantly below the configured threshold.",
+                            window=window,
                     )
                 )
             elif stat.minimum is not None and stat.minimum < t.fuel_min_warning:
@@ -238,6 +254,7 @@ class HealthRuleEngine:
                         t.fuel_min_warning,
                         c,
                         "Fuel level is below the configured threshold.",
+                            window=window,
                     )
                 )
 
@@ -262,6 +279,7 @@ class HealthRuleEngine:
                     t.rapid_temp_rise_celsius,
                     confidence,
                     "Coolant temperature has shown a rapid increase over the analysis window.",
+                    quantity="change",
                     window=window,
                 )
             )
@@ -276,13 +294,18 @@ class HealthRuleEngine:
                     t.rapid_temp_rise_celsius,
                     confidence,
                     "Oil temperature has shown a rapid increase over the analysis window.",
+                    quantity="change",
                     window=window,
                 )
             )
         return findings
 
     def _data_quality_rules(
-        self, dq: DataQuality, confidence: float, expected_interval_seconds: float
+        self,
+        dq: DataQuality,
+        confidence: float,
+        expected_interval_seconds: float,
+        window: AnalysisWindow,
     ) -> list[Finding]:
         t = self._t
         findings: list[Finding] = []
@@ -301,6 +324,8 @@ class HealthRuleEngine:
                     "A gap in telemetry coverage was detected within the analysis window.",
                     metric="telemetry",
                     unit="s",
+                    quantity="duration",
+                    window=window,
                 )
             )
 
@@ -317,6 +342,8 @@ class HealthRuleEngine:
                     "Telemetry coverage is below the configured minimum; the assessment is less reliable.",
                     metric="telemetry",
                     unit="ratio",
+                    quantity="ratio",
+                    window=window,
                 )
             )
 
@@ -335,6 +362,7 @@ class HealthRuleEngine:
         *,
         metric: str | None = None,
         unit: str | None = None,
+        quantity: ValueQuantity = "instantaneous",
         window: AnalysisWindow | None = None,
     ) -> Finding:
         evidence: dict = {}
@@ -344,6 +372,10 @@ class HealthRuleEngine:
             evidence["median"] = stat.median
             evidence["minimum"] = stat.minimum
             evidence["maximum"] = stat.maximum
+            # First/last are real readings inside the analysis window, so the
+            # report can show the latest observed value instead of "unavailable".
+            evidence["first"] = stat.first
+            evidence["last"] = stat.last
         return Finding(
             rule_id=rule_id,
             severity=severity,
@@ -352,6 +384,7 @@ class HealthRuleEngine:
             observed_value=observed_value,
             threshold=threshold,
             unit=unit or (stat.unit if stat else None),
+            quantity=quantity,
             message=message,
             confidence=confidence,
             evidence=evidence,

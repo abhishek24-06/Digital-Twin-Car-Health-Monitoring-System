@@ -179,6 +179,48 @@ export interface TelemetryCreate {
   source_event_id?: string | null;
 }
 
+/**
+ * One bucket of `GET /vehicles/{id}/telemetry/series` — the chart's data.
+ *
+ * `timestamp` is the bucket start (UTC) inside the requested window and
+ * `sample_count` is how many persisted rows fell in the bucket; `0` means an
+ * empty bucket whose metrics are honestly `null` (a gap is shown as a gap,
+ * never as an invented reading). Values are real readings picked
+ * server-side — spikes keep their extreme, everything else the newest value.
+ */
+export interface TelemetrySeriesPoint {
+  timestamp: IsoDateTime;
+  sample_count: number;
+  rpm: number | null;
+  speed: number | null;
+  engine_load: number | null;
+  coolant_temperature: number | null;
+  oil_temperature: number | null;
+  battery_voltage: number | null;
+  fuel_level: number | null;
+  intake_air_temperature: number | null;
+  throttle_position: number | null;
+  engine_runtime: number | null;
+  odometer: number | null;
+}
+
+/**
+ * Bounded chart series covering one explicit window in chronological order.
+ *
+ * Independently paginated from the table: `points` always tile the whole
+ * `[start_time, end_time]` window with at most `max_points` entries, so the
+ * chart shows the full selected range regardless of which table page is open.
+ */
+export interface TelemetrySeriesResponse {
+  vehicle_id: UUID;
+  start_time: IsoDateTime;
+  end_time: IsoDateTime;
+  bucket_seconds: number;
+  max_points: number;
+  point_count: number;
+  points: TelemetrySeriesPoint[];
+}
+
 /* ---------------------------------------------------------------- */
 /* Vehicle health context (Phase 3 deterministic engine)             */
 /* ---------------------------------------------------------------- */
@@ -267,6 +309,19 @@ export interface BaselineInsight {
   note: string | null;
 }
 
+/**
+ * What kind of quantity a finding/evidence value represents. Mirrors
+ * `app.intelligence.models.ValueQuantity`; `null` on legacy data means
+ * "treat as instantaneous".
+ */
+export type ValueQuantity =
+  | "instantaneous"
+  | "change"
+  | "ratio"
+  | "duration"
+  | "count"
+  | "score";
+
 export interface Finding {
   rule_id: string;
   severity: Severity;
@@ -275,6 +330,7 @@ export interface Finding {
   observed_value: number | null;
   threshold: number | null;
   unit: string | null;
+  quantity?: ValueQuantity | null;
   message: string;
   confidence: number | null;
   evidence: Record<string, unknown>;
@@ -517,16 +573,96 @@ export interface AlertItem {
   updated_at: IsoDateTime;
 }
 
+/**
+ * The bounded time range an alert's metric may be charted over.
+ *
+ * `source` states where the range came from so a derived range is never
+ * presented as the original recorded analysis window:
+ *
+ * - `recorded` — stored on the finding itself.
+ * - `snapshot` — stored on the health snapshot that produced the finding.
+ * - `derived`  — computed from the detection timestamp (the alert stored none).
+ */
+export interface AlertAnalysisWindow {
+  start: IsoDateTime;
+  end: IsoDateTime;
+  source: "recorded" | "snapshot" | "derived";
+  /** True only for a derived range. */
+  derived: boolean;
+  /** Human-readable statement of what the range is. */
+  description: string;
+  /** Length of the range in minutes. */
+  minutes: number;
+}
+
 /** One alert plus its raw evidence and full audit history. */
 export interface AlertDetail extends AlertItem {
   /** Raw finding evidence; `null` when the source finding carried none. */
   evidence: Record<string, unknown> | null;
   events: AlertEventItem[];
+  /**
+   * The bounded range the alert's metric may be charted over, with its
+   * provenance. `null` when no valid range could be established, in which case
+   * the report shows an honest empty state instead of a chart.
+   */
+  analysis_window?: AlertAnalysisWindow | null;
 }
 
 /** Optional note body for acknowledge/resolve. */
 export interface AlertActionRequest {
   note?: string | null;
+}
+
+/* ---------------------------------------------------------------- */
+/* Incident report context (authorized owner + vehicle identity)     */
+/* ---------------------------------------------------------------- */
+
+/**
+ * The vehicle's authorized owner identity. Present only when the caller is the
+ * owner themself or an administrator; the backend omits it entirely otherwise,
+ * so the UI never receives PII it is not allowed to show.
+ */
+export interface IncidentOwner {
+  user_id: UUID;
+  full_name: string | null;
+  email: string | null;
+}
+
+export interface IncidentVehicle {
+  id: UUID;
+  make: string;
+  model: string;
+  year: number;
+  /** e.g. "Honda Civic". */
+  display_name: string;
+  engine_type: string | null;
+  /** True when combustion-only operating conditions apply to this vehicle. */
+  combustion_engine: boolean;
+  /** Only present for a viewer authorized to see the vehicle's identity. */
+  vin: string | null;
+  source_type: string;
+  status: string;
+}
+
+/**
+ * Bounded telemetry availability for the incident window. The report never
+ * embeds raw history here — chart data comes from the bounded series endpoint.
+ */
+export interface IncidentTelemetryMeta {
+  window_start: IsoDateTime | null;
+  window_end: IsoDateTime | null;
+  sample_count: number | null;
+  last_telemetry_at: IsoDateTime | null;
+}
+
+/** One composited response backing the incident report's owner/vehicle section. */
+export interface IncidentContextResponse {
+  vehicle: IncidentVehicle;
+  owner: IncidentOwner | null;
+  telemetry: IncidentTelemetryMeta;
+  /** Whether the caller may see the vehicle's identifying data (VIN). */
+  viewer_can_see_identity: boolean;
+  generated_at: IsoDateTime;
 }
 
 /* ---------------------------------------------------------------- */
@@ -548,8 +684,11 @@ export interface EvidenceItem {
   observed_value: number | null;
   threshold: number | null;
   unit: string | null;
+  quantity?: ValueQuantity | null;
   message: string;
   severity: Severity | null;
+  window_start?: IsoDateTime | null;
+  window_end?: IsoDateTime | null;
 }
 
 export interface Hypothesis {
